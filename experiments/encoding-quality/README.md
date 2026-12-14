@@ -281,3 +281,161 @@ Next, measure the cost of HAM8's low win rate. Test predicting likely
 wins from an inexpensive sample of scanlines, keeping full scoring for
 final acceptance. For Strips Best, check whether scoring the second
 direction once after the sweep can save work on jittered trials.
+
+## 2026-12-13 · Atari ST and STE Spectrum
+
+Baseline is ff627421 (encoder abe87528). The previous pass's follow-up
+on full web examples compared HAM6 Strips with 360bb4af at width 320,
+Atkinson and the default swap budget. S2 rose from 79.25 to 79.67 on
+fantasy.jpg and 66.99 to 67.22 on photo.jpg. These are two full-frame
+measurements separate from the 32-line screen.
+
+Code inspection found that Spectrum 512 and 4096 duplicate a single
+14-color seed across three banks. Lloyd updates only registers that win at
+least one pixel. An idle register can instead cover a missed color within
+its horizontal lifetime. Test that on native crops as well as whole images.
+
+### Trials
+
+On 23 full examples per mode, fill idle slots once after the first
+assignment and keep iterating Lloyd to get +7.233 ST and +11.516 STE
+mean S2. This lost 0.25 on the separate ST chuck30 crop. Waiting for
+convergence instead gave +11.230 and +11.238 on full images, with lower
+strong-edge error on both sets of crops. Use the latter schedule. If the
+12-pass limit is reached with a palette still moving, skip the fill.
+Leave registers 0 and 15 black. Only consider a slot while it is live at
+the sample position. Update residuals in that interval after every fill.
+
+Doubling priority for horizontal edges (adjacent OKLab lightness jump
+of at least 0.08 on either side) reduced crop edge error from 11.539 to
+11.443 on ST and 7.399 to 7.231 on STE. Full-frame gains fell to +10.836
+and +10.838 and STE dark error increased. Drop the weighting. Instead
+compare the eight surrounding ST DAC colors in OKLab for replacements
+only. STE already uses perceptual OCS snapping. This leaves all dither
+choices and the packing code alone and requires no extra dither pass.
+The residual measures distance to the nearest available color before
+dithering. It cannot guarantee monotonic S2 on arbitrary inputs.
+
+### Native detail measurements
+
+[details.py](details.py) takes two CLIs, writes a lossless RGB center
+crop for both and inverts the CLI preview scale, checking all repeated
+pixels. No resampling, preprocessing or alpha mixing. On both axes,
+take signed differences in byte luma (0.2126 R + 0.7152 G + 0.0722 B).
+For source differences of magnitude at least 20, report mean absolute
+gradient error and split it into contrast lost and excess in the source
+direction. Excess can include dither noise and does not prove ringing.
+The dark subset includes all pairs with both source values below 32.
+Empty subsets stay blank. Average images equally and require 100 dark
+pairs for dark means. Run the analytical checks and save native PNGs
+outside the repository with
+
+```sh
+python3 -B experiments/encoding-quality/test_details.py
+python3 -B experiments/encoding-quality/details.py BEFORE AFTER \
+  --layout plain --size 320 199 --modes stf-spectrum512 ste-spectrum4096 \
+  --inputs $(find examples -maxdepth 1 -type f \( -name '*.png' -o -name '*.jpg' -o -name '*.webp' \) \
+    ! -name logo.png ! -name brick.png) --save /tmp/spectrum-crops
+```
+
+The 21 crops omit brick (too narrow) and logo (alpha). Use the default
+arguments for the original four Amiga Sliced images and four modes.
+
+### Quality of the selected implementation
+
+A fresh native Release build against the unmodified tree won 46 of 46
+whole-example comparisons at default settings. Mean gain was +12.975 ST
+and +11.313 STE. The final code retains the chosen replacement and its
+OKLab value during the search. The STE scores differ slightly from the
+prototype above (largest difference +1.21 on photo.jpg). Use the final
+[per-image results](spectrum.csv) for comparisons. On 25 additional
+local test-suite-lores inputs, all 50 comparisons improved, by +12.749 ST
+and +8.505 STE on average. The smallest gains there were +2.21 and +2.23.
+
+A separate local chart combines 9 px lettering, single-pixel rules and
+repeated bars on color ramps and a near-black pattern. ST S2 went from
+5.50 to 34.91 and strong-edge error from 21.942 to 15.008. STE S2 went
+from 38.32 to 62.83 and error from 14.200 to 8.634. Dark error fell from
+19.340 to 14.541 and 5.445 to 5.153 respectively. Inspection still shows
+noise in the lowest-contrast lettering. This measures contrast, not OCR.
+
+| Native mean | ST before | ST after | STE before | STE after |
+| --- | ---: | ---: | ---: | ---: |
+| S2, whole examples | 34.332 | 47.307 | 55.560 | 66.873 |
+| S2, center crops | 27.688 | 46.821 | 55.714 | 67.807 |
+| Strong-edge error | 15.229 | 11.392 | 10.549 | 7.397 |
+| Contrast loss | 9.738 | 6.303 | 6.998 | 4.356 |
+| Excess contrast | 5.491 | 5.089 | 3.550 | 3.040 |
+| All gradient error | 11.620 | 10.823 | 7.130 | 6.121 |
+| Dark error (19 crops) | 11.457 | 10.183 | 6.701 | 5.368 |
+
+All 42 crops improved S2, strong-edge error and contrast loss. Excess
+rose on four ST and two STE crops. Dark error rose on ST ocs_4096 (+0.166),
+lovers (+0.114) and macaw (+2.348). On macaw ST, strong-edge error
+improved by 3.104 while overall gradient error rose by 1.140. Inspect the
+red feathers alongside the hairlines on shooter and the stars on chuck31.
+The local review copies are under `build/encoding-quality/ff627421-atari`.
+
+### Sliced guard experiment
+
+Use the saved pre-abe87528 CLI and this pass's baseline to replay the
+choice offline for lores and EHB. Compare 224×144 center crops on asterix,
+chuck29, space3, ramps, fromthe, shooter, grungy, fantasy, macaw and photo.
+The portable measurements use fixed-point luma so exact 20-level jumps
+count consistently. This adds two pairs on both asterix and space3
+compared with the original floating-point threshold.
+
+Rejecting an S2 win if edge error rises more than 0.05 rejected just
+lores asterix. Mean lores gain fell from +0.053 to +0.034 S2 as the mean
+edge reduction grew from 0.0215 to 0.0278. A strict veto also rejected
+EHB space3, reducing EHB gain from +0.139 to +0.120 for just 0.0003 extra
+edge improvement. Both rejected previews actually lost less contrast
+(5.464 to 5.438 and 4.132 to 4.047), with increased excess. Keep the
+existing Sliced decision. Next try limiting diffusion overshoot specifically
+beside flat regions and compare secondary edges one pixel from the source
+edge. Carry that test over to indexed Strips with the same register plan.
+
+### Verification and further work
+
+- **Export replay** — decoded all 42 final CLI crop exports separately
+  from their 51,104 raw bytes. Checked the blank first line, four big-endian
+  planes, per-register boundaries, reserved black slots, valid DAC bits and
+  STE bit rotation. Every pixel matched its saved native preview and the
+  raw encode reported the same S2. This does not test physical video timing.
+- **Regression tests** — four focused native CTests passed, including
+  the ZX and Atari screen contract with none, opt-checker and Floyd–Steinberg
+  and all three CLI/API comparisons. A new 24-stripe test requires at least
+  80% exact hardware colors with dithering off. Exact pixels per 320-wide
+  line went from 217 to 279 on ST and 167 to 306 on STE. Five independent
+  Python detail checks passed.
+- **Dithering** — five full examples (asterix, chuck29, space3, macaw and
+  photo) gained with all three additional methods in both modes. Mean ST
+  / STE S2 gains were 15.030 / 9.490 with none, 12.122 / 6.902 with
+  bayer4x4 and 13.706 / 11.196 with Atkinson. All six CLI/API comparisons
+  on space3 also matched at strength 0.6 and error clamp 0.07.
+- **Inventory smoke** — final Release CLI and API matched on all 135
+  survey.py paths with space3.png, including Sliced and Strips. No shared
+  dispatch changed. SIMD and scalar WASM passed check-wasm.mjs, including
+  the new Atari S2 floors, raw length and first-line checks. Both scored
+  7.263 ST and 66.183 STE on chuck29. The lores Strips scores still differ
+  between SIMD (78.716) and scalar (78.487), exactly as in the previous
+  release log. These checks are separate from exported frame replay.
+- **Size and speed** — local SIMD WASM grew 4,122 bytes to 3,664,581,
+  leaving 5,435 bytes. Scalar grew 2,409 to 3,374,738. After builds and
+  surveys finished, alternating the CLIs on the 21 native PNG crops with
+  raw output gave median elapsed times of 133.08 to 137.43 ms ST and
+  130.32 to 137.52 ms STE. Mean process CPU time rose from 159.74 to
+  179.30 ms and 155.36 to 165.32 ms respectively. Single run including
+  startup, I/O and scoring. For speed, try sharing a small table of decoded
+  ST colors and OKLab values across all rows before extending this search.
+- **Local review** — the existing current and previous preview directories
+  matched the asset hashes of ff627421 and 360bb4af. Sandbox access to
+  loopback ports 4173 and 4174 failed. The wrapper rebuilds and switches
+  the previews after this pass. Check their live manifests on the next run.
+
+Next rotate to the shared 8×1 MSX1 and Thomson solver. Measure contrast
+loss separately at cell joins and in the six neighboring columns. Try a
+runner-up color pair only where a thin stroke continues across the join.
+Use native export replay and compare with ZX's shared-BRIGHT 8×8 cells.
+For Atari, try allocating the shortest-lived slots first, and measure
+whether that reduces the remaining near-black error on macaw.

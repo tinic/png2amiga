@@ -13,6 +13,27 @@ inline int check_retro(const char* path) {
     };
     std::ifstream f(path, std::ios::binary);
     std::vector<std::uint8_t> input((std::istreambuf_iterator<char>(f)), {});
+    // Each stripe is a real DAC color. Repeating a 14-color seed across
+    // all three banks leaves many of these disjoint spans poorly covered.
+    for (bool ste : {false, true}) {
+        Image stripes(320, 199);
+        const auto mode = ste ? amiga::Mode::ste_spectrum4096 : amiga::Mode::stf_spectrum512;
+        const std::uint8_t levels[] = {0, std::uint8_t(ste ? 85 : 73),
+                                       std::uint8_t(ste ? 170 : 146), 255};
+        for (std::size_t x = 0; x < 320; ++x) {
+            auto k = x * 24 / 320;
+            auto color = color_space::srgb_u8_to_linear(
+                levels[1 + k / 8], levels[k / 2 % 4], levels[1 + 2 * (k % 2)]);
+            for (std::size_t y = 0; y < 199; ++y)
+                stripes[x, y] = color;
+        }
+        auto result = retro::encode(stripes, mode, {.method = dither::Method::none});
+        if (!result) return fail("stripe encode failed");
+        std::size_t exact = 0;
+        for (std::size_t i = 0; i < stripes.pixels().size(); ++i)
+            exact += result->rendered.pixels()[i] == stripes.pixels()[i];
+        if (exact < stripes.pixels().size() * 4 / 5) return fail("lost stripe colors");
+    }
     for (const char* mode : {"zx-spectrum", "stf-spectrum512", "ste-spectrum4096"}) {
         for (const char* method : {"none", "opt-checker", "floyd-steinberg"}) {
             api::Options o;

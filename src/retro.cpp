@@ -22,6 +22,25 @@ void put32(std::vector<std::uint8_t>& b, std::size_t p, unsigned v) {
 Color3f snap(Color3f c, bool ste) {
     return ste ? palette::ocs_to_linear(palette::linear_to_ocs(c)) : palette::quantize_to_stf(c);
 }
+// STE already snaps perceptually. For the coarser ST DAC, test the eight
+// surrounding colors when proposing a replacement for an unused register.
+Color3f spectrum_replacement(Color3f c, OKLab target, bool ste) {
+    if (ste) return snap(c, true);
+    auto rgb = color_space::linear_to_srgb(c).clamped();
+    auto lower = [](float v) { return std::min(6, static_cast<int>(v * 7)); };
+    int base = (lower(rgb.r) << 8) | (lower(rgb.g) << 4) | lower(rgb.b);
+    float best = std::numeric_limits<float>::infinity();
+    Color3f result{};
+    for (int offset : {0, 1, 0x10, 0x11, 0x100, 0x101, 0x110, 0x111}) {
+        auto q = palette::stf_to_linear(static_cast<std::uint16_t>(base + offset));
+        auto e = color_space::fma_dist_sq(target, color_space::linear_to_oklab(q));
+        if (e < best) {
+            best = e;
+            result = q;
+        }
+    }
+    return result;
+}
 unsigned hardware_word(Color3f c, bool ste) {
     if (!ste) return palette::linear_to_stf(c);
     unsigned w = palette::linear_to_ocs(c);
@@ -136,6 +155,7 @@ EncodeResult spectrum(const Image& image, bool ste, const dither::Settings& sett
                 labs[y][k] = color_space::linear_to_oklab(colors[y][k]);
             std::array<OKLab, 48> sums{};
             std::array<unsigned, 48> count{};
+            std::array<float, W> error;
             for (std::size_t x = 0; x < W; ++x) {
                 float best = std::numeric_limits<float>::infinity();
                 std::size_t index = 0;
@@ -152,6 +172,7 @@ EncodeResult spectrum(const Image& image, bool ste, const dither::Settings& sett
                 s.a += target[x].a;
                 s.b += target[x].b;
                 ++count[index];
+                error[x] = best;
             }
             bool changed = false;
             for (std::size_t k = 0; k < 48; ++k)
@@ -162,7 +183,36 @@ EncodeResult spectrum(const Image& image, bool ste, const dither::Settings& sett
                     changed |= c != colors[y][k];
                     colors[y][k] = c;
                 }
-            if (!changed) break;
+            if (changed) continue;
+
+            // Only a converged assignment tells us which slots can move
+            // without displacing a winner. Give each idle slot the worst
+            // residual it can improve during its actual register lifetime.
+            for (std::size_t k = 0; k < 48; ++k) {
+                if (count[k] || k % 16 == 0 || k % 16 == 15) continue;
+                float worst = 0;
+                OKLab replacement{};
+                for (std::size_t x = 0; x < W; ++x) {
+                    if (error[x] <= worst || spectrum_slot(x, k % 16) != k) continue;
+                    auto c = spectrum_replacement(row[x, 0], target[x], ste);
+                    auto lab = color_space::linear_to_oklab(c);
+                    if (color_space::fma_dist_sq(target[x], lab) >= error[x]) {
+                        // Snapping this pixel cannot help any later slot either.
+                        error[x] = 0;
+                        continue;
+                    }
+                    worst = error[x];
+                    colors[y][k] = c;
+                    replacement = lab;
+                }
+                if (worst == 0) continue;
+                // Overlapping slots should cover different missed colors.
+                for (std::size_t x = 0; x < W; ++x)
+                    if (spectrum_slot(x, k % 16) == k)
+                        error[x] =
+                            std::min(error[x], color_space::fma_dist_sq(target[x], replacement));
+            }
+            break;
         }
         for (std::size_t k = 0; k < 48; ++k) {
             labs[y][k] = color_space::linear_to_oklab(colors[y][k]);

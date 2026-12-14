@@ -33,7 +33,21 @@ for (const name of ['png2amiga', 'png2amiga-nosimd']) {
   const ehbStrips = convert(320, false, { ...strips, mode: 'ehb' })
   const loresStrips = convert(320, false, { ...strips, mode: 'lores', depth: 3 })
   const gba = convert(240, false, { mode: 'gba-mode3' })
-  console.log(name, { normal, small, best, sliced, ham8, hamStrips, ehbStrips, loresStrips, gba })
+  const spectrum = {}
+  for (const [mode, floor] of [['stf-spectrum512', 0], ['ste-spectrum4096', 62]]) {
+    // Repeated palette seeds scored -17.65 and 56.48 on this image.
+    const r = encoder.convertRGBA(image, { mode })
+    assert.ok(!r.error, r.error)
+    assert.equal(r.width, 320)
+    assert.equal(r.height, 199)
+    assert.ok(Number.isFinite(r.s2) && r.s2 >= floor, `${mode} S2 ${r.s2}`)
+    spectrum[mode] = r.s2
+    const raw = encoder.convertRaw(image, { mode })
+    assert.ok(!raw.error, raw.error)
+    assert.equal(raw.data.length, 51104)
+    assert.ok(raw.data.subarray(0, 160).every(byte => byte === 0))
+  }
+  console.log(name, { normal, small, best, sliced, ham8, hamStrips, ehbStrips, loresStrips, gba, spectrum })
   assert.ok(gba >= 89.2)
   assert.ok(normal >= 60)
   assert.ok(best >= small)
