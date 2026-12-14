@@ -409,6 +409,13 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
     return r;
 }
 
+int byte_luma(Color3f s) {
+    auto byte = [](float v) {
+        return static_cast<int>(v * 255 + 0.5f);
+    };
+    return 2126 * byte(s.r) + 7152 * byte(s.g) + 722 * byte(s.b);
+}
+
 // Compare two complete diffusion patterns on the same hardware palette.
 // Keep small groups of dots together, since their mean can reproduce a
 // shade that no individual dot can. Never increase a patch's tone error.
@@ -420,15 +427,43 @@ bool select_patches(const dither::PrecomputedImage& image,
                     dither::DitherResult& frame,
                     const dither::DitherResult& other,
                     std::size_t side,
-                    bool favor_steps) {
+                    bool favor_steps,
+                    bool protect_shadows = false) {
     std::array<float, 256> levels;
+    std::array<int, 256> lumas;
     std::array<Color3f, 256> rgb;
     for (std::size_t k = 0; k < palette.size(); ++k) {
         const auto color = linear_to_srgb(palette[k]);
         levels[k] = luma_of(color);
         if constexpr (match_color) rgb[k] = color;
+        if (protect_shadows) lumas[k] = byte_luma(color);
     }
     const auto w = image.width, h = image.height;
+    // Keep correctly oriented shadow strokes, including steps across
+    // patches. A neighbor outside this patch keeps its current index.
+    auto loses_stroke = [&](std::size_t x, std::size_t y, std::size_t right, std::size_t bottom) {
+        auto loses_step = [&](std::size_t i, std::size_t j, bool inside) {
+            const auto a = byte_luma(image.image_s[i]);
+            const auto b = byte_luma(image.image_s[j]);
+            if (std::max(a, b) >= 32 * 10000 || std::abs(a - b) < 4 * 10000) return false;
+            const int sign = a > b ? 1 : -1;
+            const auto neighbor = inside ? other.indices[j] : frame.indices[j];
+            return sign * (lumas[frame.indices[i]] - lumas[frame.indices[j]]) > 0 &&
+                   sign * (lumas[other.indices[i]] - lumas[neighbor]) <= 0;
+        };
+        for (auto row = y; row < bottom; ++row) {
+            for (auto col = x; col < right; ++col) {
+                const auto i = row * w + col;
+                if (other.indices[i] == frame.indices[i]) continue;
+                if ((col && loses_step(i, i - 1, col > x)) ||
+                    (row && loses_step(i, i - w, row > y)) ||
+                    (col + 1 < w && loses_step(i, i + 1, col + 1 < right)) ||
+                    (row + 1 < h && loses_step(i, i + w, row + 1 < bottom)))
+                    return true;
+            }
+        }
+        return false;
+    };
     bool changed = false;
     for (std::size_t y = 0; y < h; y += side) {
         for (std::size_t x = 0; x < w; x += side) {
@@ -477,6 +512,7 @@ bool select_patches(const dither::PrecomputedImage& image,
             const auto [old_cost, old_tone] = cost(frame);
             const auto [new_cost, new_tone] = cost(other);
             if (new_cost >= old_cost || new_tone > old_tone) continue;
+            if (protect_shadows && loses_stroke(x, y, right, bottom)) continue;
             for (auto row = y; row < bottom; ++row)
                 std::copy_n(other.indices.data() + row * w + x,
                             right - x,
@@ -485,13 +521,6 @@ bool select_patches(const dither::PrecomputedImage& image,
         }
     }
     return changed;
-}
-
-int byte_luma(Color3f s) {
-    auto byte = [](float v) {
-        return static_cast<int>(v * 255 + 0.5f);
-    };
-    return 2126 * byte(s.r) + 7152 * byte(s.g) + 722 * byte(s.b);
 }
 
 // On the flat side of a strong step, measure how much the next pixel
@@ -741,7 +770,10 @@ void refine_regular(const Image& source,
     auto preserves_returns = [&](const dither::DitherResult& frame) {
         return !return_limit || edge_returns(precomputed, colors, frame) <= *return_limit;
     };
-    auto refine_patches = [&](bool match_color) {
+    enum class Patches { luma, color, nested };
+    auto refine_patches = [&](Patches kind) {
+        const bool match_color = kind != Patches::luma;
+        const bool nested = kind == Patches::nested;
         if (search != RegularSearch::indexed) return;
         const auto start = best;
         patch_limit = detail_error(precomputed, colors, output);
@@ -752,7 +784,7 @@ void refine_regular(const Image& source,
                 auto trial = output;
                 bool changed = match_color
                                    ? select_patches<true>(
-                                         precomputed, colors, trial, other, side, true)
+                                         precomputed, colors, trial, other, side, true, nested)
                                    : select_patches<false>(
                                          precomputed, colors, trial, other, side, favor_steps);
                 if (!changed) continue;
@@ -767,6 +799,17 @@ void refine_regular(const Image& source,
         auto compare = [&](float gain, Decision pick, bool reverse = false) {
             const auto other = diffuse(
                 precomputed, colors, settings, 0, mono ? 0.f : 1.f, reverse, gain, mono, pick);
+            if (nested) {
+                // First keep the finer changes that improve local color and
+                // strokes. Compare their combined effect on the surrounding
+                // 8x8 tile so small biases cannot accumulate across the tile.
+                for (std::size_t side : {1u, 2u, 4u}) {
+                    auto local = output;
+                    if (select_patches<true>(precomputed, colors, local, other, side, true, nested))
+                        compare_size(local, 8);
+                }
+                return;
+            }
             if (match_color && !large) compare_size(other, 2);
             compare_size(other, 4);
             if (match_color || large) compare_size(other, 8);
@@ -821,8 +864,8 @@ void refine_regular(const Image& source,
         }
         stroke(0.85f, 512, 1.5f, 0.08f);
         stroke(0.85f, 512, 1.5f, 0.15f);
-        refine_patches(false);
-        refine_patches(true);
+        refine_patches(Patches::luma);
+        refine_patches(Patches::color);
         return;
     }
 
@@ -1010,8 +1053,9 @@ void refine_regular(const Image& source,
             if (grid.code == kBgr555.code) try_pick({3, 1.4f, 0, 0.75f, true});
         }
         if (guard_all) fit_channels();
-        refine_patches(false);
-        refine_patches(true);
+        refine_patches(Patches::luma);
+        refine_patches(Patches::color);
+        refine_patches(Patches::nested);
         return;
     }
 
@@ -1133,9 +1177,9 @@ void refine_regular(const Image& source,
     fit_channels();
     // Finish the original search and its channel fit before judging
     // color-aware patches against that same decoded result.
-    for (bool match_color : {false, true}) {
+    for (auto kind : {Patches::luma, Patches::color}) {
         const auto before = best;
-        refine_patches(match_color);
+        refine_patches(kind);
         if (n <= 16 && best > before) fit_channels();
     }
 }

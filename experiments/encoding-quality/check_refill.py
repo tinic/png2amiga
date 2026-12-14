@@ -9,7 +9,7 @@ import numpy as np
 from PIL import Image
 
 from bench import encode
-from detail_fixture import fixture, region_errors
+from detail_fixture import fixture, region_contrast, region_errors
 from details import metrics, native
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
@@ -21,17 +21,33 @@ def check_aga(cli, folder):
     path = folder / "digits.png"
     preview = folder / "aga.png"
     Image.fromarray(source).save(path)
-    score = encode(cli, path, preview, ["--mode", "lores", "--chipset", "aga",
-                                        "--depth", "8", "--no-scale"])
-    with Image.open(preview) as image:
-        decoded = native(np.array(image.convert("RGB")), *source.shape[:2])
-    errors = metrics(source, decoded)
-    regions = region_errors(decoded)
+
+    def render(depth):
+        score = encode(cli, path, preview, ["--mode", "lores", "--chipset", "aga",
+                                            "--depth", str(depth), "--no-scale"])
+        with Image.open(preview) as image:
+            decoded = native(np.array(image.convert("RGB")), *source.shape[:2])
+        return score, metrics(source, decoded), region_errors(decoded), decoded
+
+    score, errors, regions, _ = render(8)
     print("AGA", score, errors, regions)
     # Previously 93.83 S2, 1.34 edge error, 0.43 dark error and 0.49 on dark digits.
     if (score["s2"] < 94.2 or errors["edge_mae"] > 1.15 or errors["dark_mae"] > 0.2
             or errors["edge_return"] > 0.24 or regions["dark_digits"] > 0.2 or regions["checker"] > 1.2):
         raise AssertionError("AGA spare colors lost fine detail")
+
+    # At 64 colors the previous fit scored 88.22. Without the shadow
+    # guard, nested selection flattened 11.66% of dark vertical steps
+    # and 9.74% of the dark checker despite lowering overall step error.
+    score, errors, regions, decoded = render(6)
+    contrast = region_contrast(decoded)
+    print("AGA 64", score, errors, regions, contrast)
+    if (score["s2"] < 88.26 or errors["edge_return"] > 0.46 or errors["dark_mae"] > 1.34
+            or errors["edge_mae"] > 2.77 or regions["digits"] > 2.18
+            or contrast["dark_digits"]["correct_fraction"] < 0.963
+            or contrast["dark_vertical"]["correct_fraction"] < 0.888
+            or contrast["dark_checker"]["correct_fraction"] < 0.91):
+        raise AssertionError("AGA diffusion lost stroke direction or edge detail")
 
 
 def check_gba(cli, api, folder):
