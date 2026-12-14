@@ -2966,6 +2966,14 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png --out out.iff --score-min 60.0
             -- --mode ham6 --width 320)
+    add_test(NAME "output-score-ham6-sliced-diffusion"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/asterix.png --out out.png --score-min 76.5
+            -- --mode ham6 --sliced --width 224 --height 144)
+    add_test(NAME "output-score-gba-mode3-diffusion"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png --out out.png --score-min 89.2
+            -- --mode gba-mode3)
     add_test(NAME "output-score-ham6-best-not-below-plain"
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png --out out.iff
@@ -3152,7 +3160,12 @@ sys.exit(0 if ok else 1)")
                 ${_wait_options} -- ${_wait_args})
     endforeach()
 
-    foreach(_case IN ITEMS "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best")
+    add_test(NAME "gba-export-replay"
+        COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_gba_replay.py
+            --cli $<TARGET_FILE:png2amiga> --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png)
+
+    foreach(_case IN ITEMS "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best"
+                           "ham6-sliced" "ham8" "ham8-sliced")
         add_test(NAME "amiga-export-replay-${_case}"
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_amiga_export_replay.py
                 --cli $<TARGET_FILE:png2amiga> --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg

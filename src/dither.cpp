@@ -3933,7 +3933,10 @@ void DiffuseRows::restore(const DiffuseState& saved, std::size_t y, DiffuseState
     st.total_error = saved.total_error;
 }
 
-void DiffuseRows::row(DiffuseState& st, std::size_t y, const PixelPicker& pick) const {
+void DiffuseRows::row(DiffuseState& st,
+                      std::size_t y,
+                      const PixelPicker& pick,
+                      bool reverse_start) const {
     const auto& image = *image_;
     const auto& settings = *settings_;
     const auto w = w_;
@@ -3957,7 +3960,7 @@ void DiffuseRows::row(DiffuseState& st, std::size_t y, const PixelPicker& pick) 
     auto ec_L = ec;
     auto ec_ab = ec * 0.5f;
 
-    bool reverse = is_diff && settings.serpentine && (y & 1);
+    bool reverse = is_diff && settings.serpentine && (reverse_start != ((y & 1) != 0));
     // Hoist serpentine direction sign out of the kernel loop below.
     const int dir = reverse ? -1 : 1;
 
@@ -4075,11 +4078,14 @@ void DiffuseRows::row(DiffuseState& st, std::size_t y, const PixelPicker& pick) 
     }
 }
 
-float diffuse_raw_buffer(const Image& image, const Settings& settings, const PixelPicker& pick) {
+float diffuse_raw_buffer(const Image& image,
+                         const Settings& settings,
+                         const PixelPicker& pick,
+                         bool reverse_start) {
     DiffuseRows rows(image, settings);
     auto st = rows.start();
     for (std::size_t y = 0; y < image.height(); ++y)
-        rows.row(st, y, pick);
+        rows.row(st, y, pick, reverse_start);
     return st.total_error;
 }
 

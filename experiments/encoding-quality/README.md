@@ -20,9 +20,11 @@ beam-width experiment found essentially no mean gain from 16 to 48.
 
 ## Work queue
 
-- First, isolate the incremental gain of the Best held-channel fit on a
-  larger corpus. Try changing one channel at a time when a complete slot
-  update loses. Test a second beam pass with the improved palette.
+- Measure the Best held-channel fit at full resolution, including an
+  independent corpus. Test a second beam pass with the improved palette.
+  Compare a second coordinate sweep and joint changes to two channels
+  against the extra S2 scoring cost. Cache the decoded operations across
+  trials and update only pixels that still depend on the edited channel.
 - Check the cost of the normal challenger on mobile WASM. Compare sharing
   the final SSIMULACRA2 score with the pipeline against computing it twice.
   Test a cheap rejection rule before spending time on unchanged targets.
@@ -127,4 +129,155 @@ pixel for pixel. The full cross-platform test suite has not been run.
 
 Local Emscripten SIMD and scalar builds passed the Node smoke check.
 Both produced 62.063 on chuck29 at 320 px. At 96 px normal scored 35.115
-and Best scored 38.574. The web release bundle has not been published.
+and Best scored 38.574. The web bundle was subsequently pushed in 360bb4af.
+
+## 2026-12-13 · Best HAM6 channel search
+
+The first fit changed each whole palette entry at once. One poor channel
+could veto a useful change to the other two. Now, after completing the
+original pass, try increasing and decreasing each channel by one OCS level
+(17 in byte space). Both directions start from the same center. Keep only
+strict improvements in the decoded S2 score. The operation stream stays
+fixed during this search. Slot zero, unused entries and supplied palettes
+are left alone. The normal path is unchanged.
+
+The added work is at most 90 decode-and-score trials per eligible Best
+encode. The SIMD binary was already within 27 KiB of its size budget after
+the first HAM6 work. Recheck size alongside quality and runtime in future
+passes. Potential optimizations include reusing decoded bitplane indices,
+estimating changes on affected rows before full scoring and skipping
+moves whose rendered colors cannot change.
+
+On the 30-image 128×88 Best screen in [ham6-best.json](ham6-best.json),
+the channel search improved 27 images and tied on three. Mean gain was
+0.397 S2 over the first release. Builds and other tests ran concurrently,
+so the timings in this screen should only be used for orientation.
+
+## 2026-12-13 · Path inventory
+
+The mode picker in `web/src/lib/options.ts` lists 80 canonical modes.
+The native API parser also recognizes two alternate CGA names. Use
+`python3.14 experiments/encoding-quality/survey.py` from the repository
+root with Pillow, NumPy, the native CLI and api_pipeline_smoke built.
+It checks the CLI preview against the shared API after undoing display
+scaling. The first run exposed a geometry mismatch for nibnib. The CLI
+keeps source dimensions by default, while the web API caps width at 320.
+Explicit 128×88 output matched byte for byte. Preserve both defaults.
+
+Run `node experiments/encoding-quality/survey-wasm.mjs` against the two
+local Emscripten builds. It exercises convertRGBA, dimensions, RGBA buffer
+length and score reporting. The tests use small Amiga frames and the fixed
+native dimensions of other machines. A mode smoke test cannot establish
+quality, file compatibility, hardware timing or all combinations of flags.
+
+### Further experiments from the code review
+
+- **Amiga indexed and EHB** — compare the palette actually active after
+  Copper clipping with the one used by the dither picker. Check EHB's
+  per-row base refinement against the register changes emitted to ILBM
+  and C headers. Bound each refit to the time that register is active.
+  Keep exact depth zones and reserved slots in the replay suite.
+- **HAM6 and HAM8** — group held pixels by the last SET or MODIFY that
+  supplies each channel. For sliced and strips, stop each group when the
+  register is overwritten. Estimate a good replacement from every use
+  before testing it on decoded pixels. Also screen alternate serpentine
+  starting directions and look ahead through the next one or two SETs.
+- **Atari ST and STE** — Spectrum's 48 register slots start as three
+  copies of a single bank. Seed empty slots from the worst residual in
+  their visible interval during Lloyd fitting. Preserve the locked
+  registers 0 and 15. Compare with a fresh seed per bank.
+- **C64 and TED** — check the metric arguments that the C64 brute-force
+  pickers currently discard. Score the best few per-cell candidates with
+  the actual renderer. For TED, shortlist alternate global colors from
+  residuals after fitting local colors. Check charset and FLI restrictions
+  separately, including the left edge.
+- **MSX, Thomson and ZX** — MSX1 and Thomson share an 8×1 two-color
+  solver. Try following the residual across adjacent spans with a small
+  beam. On ZX retain BRIGHT consistency across the full 8×8 cell. For
+  MSX2 SCREEN 8 use the four real blue levels when measuring residuals.
+- **VGA, EGA, CPC and CPC Plus** — rank unused colors by the area and
+  error of nearby pixels after quantization. Test replacing duplicate
+  entries after DAC snapping. Exclude pinned and reserved slots, then
+  redither and compare the full frame.
+- **CGA and Tandy** — check runner-up glyph and foreground/background
+  combinations across text-cell boundaries. For composite output, measure
+  the visible color change across the byte boundary with both neighbors.
+  Compare grouped Tandy palettes on fine repeated patterns.
+- **Genesis, SMS and Game Gear** — Genesis documents a regression from
+  reassigning tiles by nearest-color error. Evaluate the dithered tile
+  plus a one-pixel border, including shadow states. Compare against the
+  current assignment. On SMS and Game Gear include the cost of tile
+  merging after the palette choice, especially for rare high-detail tiles.
+- **SNES Mode 7** — score tile merges by the number of visible uses of
+  each pattern. Track the error of rare shapes separately. For direct
+  color, include saturation cases where the top red/green and blue
+  levels differ.
+- **GBA** — test a 32³ table of decoded BGR555 colors and OKLab values
+  against calculating eight neighbors per pixel. Compare speed and memory
+  on scalar WASM. Keep the packed-word replay as an independent check.
+- **nibnib** — measure how often distinct beam states decode to the same
+  RGB565 pair and have identical future transitions. Only merge states
+  after proving that equivalence. Compare full-resolution CLI results
+  with browser-sized frames using equal geometry.
+
+## 2026-12-13 · Sliced, Strips, HAM8 and GBA
+
+The first plain HAM6 release left the Sliced and Strips paths unchanged.
+They have separate planners. A new final pixel search keeps every register
+value and Copper instruction fixed. It replays the hblank snapshots and
+visible HAM6 strip writes, then runs the HAM beam against the active
+palette for each pixel. A SET sees the new palette at the landing pixel.
+MODIFY carries the held channels across boundaries.
+
+On 16 image/kernel pairs including web examples, the four-state HAM6
+Sliced trial with 25% original signal improved 3 pairs by 0.056 S2 on
+average across all pairs. Twelve states with 75% original improved 10
+by 0.564 on average. Sixteen states added just 0.022. HAM8 Sliced
+benefited most from a 50% blend and eight states. Cap searches at the
+requested beam. For HAM6 Strips retain 25% source and eight states.
+The original result wins all ties. These trials only run for opaque
+positive-strength diffusion with the OKLab metric and beam search.
+
+For indexed Sliced and Strips, try starting serpentine diffusion from the
+other side of the screen. The picker still sees the original coordinates.
+Strips reuses the same exclusions, half-brite partners and timing guards.
+Sliced skips mixed-depth zones, transparency and reserved entries and
+compares previews after clipping indexed palette writes. The standalone
+indexed CLI has its own sweep. The first CLI screen gave 12 ties because
+only the API called the new search. Calling the same function before DPF
+expansion in the CLI produced the results below.
+
+For GBA direct color, test the eight surrounding BGR555 colors in OKLab.
+Diffuse the residual of the selected hardware color and score the entire
+result against the original channel-rounding pass. Replace the preview,
+packed words and error together. The new raw-file test covers Modes 3
+and 5 and Mode 4's separate palette.
+
+### Native comparison
+
+Against 360bb4af, 12 example images per row. Higher decoded S2 wins.
+The [per-image results](mode-comparison.csv) include exact flags.
+The 132 comparisons include 72 wins, 60 ties and zero losses at CLI
+precision. Short frames stress swaps and can crop the image substantially.
+The 32-line HAM6 Strips screen limits visible swaps to one per line.
+These numbers do not predict the gain for an unrestricted 320×256 image.
+Concurrent builds make wall-time comparisons unreliable here.
+
+| Mode | Size | Wins | Mean S2 gain |
+| --- | --- | ---: | ---: |
+| HAM6 Sliced | 224×144 | 6 | 0.542 |
+| HAM6 Sliced Atkinson | 320×200 | 5 | 0.213 |
+| HAM6 Strips | 320×32 | 9 | 3.319 |
+| HAM8 | 224×144 | 2 | 0.034 |
+| HAM8 Sliced | 224×144 | 1 | 0.098 |
+| EHB Sliced Sierra Lite | 320×96 | 7 | 0.072 |
+| EHB Strips Sierra Lite | 320×96 | 6 | 0.130 |
+| Lores 3 planes Sliced | 320×96 | 7 | 0.149 |
+| Lores 3 planes Strips | 320×96 | 5 | 0.054 |
+| GBA Mode 3 | 240×160 | 12 | 0.807 |
+| GBA Mode 5 | 160×128 | 12 | 0.623 |
+
+Next, measure the cost of HAM8's low win rate. Test predicting likely
+wins from an inexpensive sample of scanlines, keeping full scoring for
+final acceptance. For Strips Best, check whether scoring the second
+direction once after the sweep can save work on jittered trials.

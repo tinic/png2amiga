@@ -495,7 +495,12 @@ struct PickResult {
 using PixelPicker =
     std::function<PickResult(const color_space::OKLab& target, std::size_t x, std::size_t y)>;
 
-float diffuse_raw_buffer(const Image& image, const Settings& settings, const PixelPicker& pick);
+// reverse_start flips the initial direction of a serpentine diffusion
+// scan. Pickers still receive original image coordinates.
+float diffuse_raw_buffer(const Image& image,
+                         const Settings& settings,
+                         const PixelPicker& pick,
+                         bool reverse_start = false);
 
 // diffuse_raw_buffer one row at a time. DiffuseRows holds the per-image
 // setup (kernel, bias map, Riemersma weights, optionally the source in OKLab
@@ -532,7 +537,10 @@ public:
     DiffuseRows(const DiffuseRows&) = delete;
     DiffuseRows& operator=(const DiffuseRows&) = delete;
     DiffuseState start() const;
-    void row(DiffuseState& st, std::size_t y, const PixelPicker& pick) const;
+    void row(DiffuseState& st,
+             std::size_t y,
+             const PixelPicker& pick,
+             bool reverse_start = false) const;
     bool diffuses() const { return is_diff_; }
     // Copies into `out` the part of `st` that rows y.. still read: error
     // rows y .. y+reach-1 (rows below are still zero, rows above are done),

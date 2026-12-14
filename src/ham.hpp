@@ -15,6 +15,10 @@
 #include <string_view>
 #include <vector>
 
+namespace png2amiga::pipeline {
+struct PipelineResult;
+}
+
 namespace png2amiga::ham {
 
 // ---------------------------------------------------------------------------
@@ -348,6 +352,13 @@ Result<HamResult> encode_ham(const Image& image,
 // Compare extra OCS HAM6 diffusion targets with the decoded incumbent.
 // The caller supplies opaque, plain HAM6 output and its matching preview.
 void refine_plain_ham6(const Image& image, const HamOptions& opts, HamResult& result, Image& preview);
+
+// Try another diffusion target against frozen plain, sliced or strip palettes.
+void refine_fixed_ham(const Image& image,
+                      const dither::Settings& settings,
+                      std::size_t beam_width,
+                      pipeline::PipelineResult& result,
+                      float& error);
 
 // ---------------------------------------------------------------------------
 // Encode with per-scanline copper base palettes

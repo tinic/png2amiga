@@ -9934,6 +9934,22 @@ int run_main(int argc, char* argv[]) {
             return 1;
         }
 
+        // The standalone indexed CLI runs its own Copper sweep. Match
+        // the API's final pixel search while indices are still contiguous.
+        if (!has_transparency && sliced_excluded.empty()) {
+            std::vector<std::uint8_t> slots;
+            copper::refine_sliced_pixels(*image,
+                                         dith,
+                                         *copper_result,
+                                         false,
+                                         config->interlace,
+                                         chipset,
+                                         copper_result->planes,
+                                         slots,
+                                         *preview,
+                                         copper_result->total_error);
+        }
+
         // Dual-playfield expansion (copper path): expand to 2N planes with
         // PF1 zeroed, prepend pf2_base zero entries to base + per-scanline
         // palettes, and shift each copper write target register up by

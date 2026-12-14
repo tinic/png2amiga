@@ -11,6 +11,7 @@
 #include "palette_locks.hpp"
 #include "pipeline.hpp"
 #include "quantize.hpp"
+#include "ssimulacra2.hpp"
 #include "types.hpp"
 
 // scap.cpp delegates parallel sweep machinery to pipeline::best_sweep
@@ -391,6 +392,32 @@ inline void reset_pixel_min(std::vector<float>& pixel_min, const StripPixelsSoA&
 }
 
 namespace {
+
+// Reuse the exact picker, including boundary masks, excluded slots and
+// half-brite partners. Reversing the initial scan direction changes only
+// the path of the residual through the existing strip palettes.
+float diffuse_strips(const Image& image,
+                     const dither::Settings& settings,
+                     std::vector<std::uint8_t>& indices,
+                     Image& preview,
+                     const dither::PixelPicker& pick) {
+    float error = dither::diffuse_raw_buffer(image, settings, pick);
+    if (image.width() < 8 || image.height() < 8 || !settings.serpentine || settings.strength <= 0 ||
+        !dither::uses_error_diffusion(settings.method))
+        return error;
+    auto original_indices = indices;
+    auto original = preview;
+    float trial = dither::diffuse_raw_buffer(image, settings, pick, true);
+    if (indices == original_indices) return error;
+    ssimulacra2::PrecomputedSource reference;
+    reference.prepare(image.pixels(), image.width(), image.height());
+    if (ssimulacra2::compute(reference, preview.pixels()) >
+        ssimulacra2::compute(reference, original.pixels()))
+        return trial;
+    indices = std::move(original_indices);
+    preview = std::move(original);
+    return error;
+}
 
 // Build a 6-plane DPF frame where every pixel = PF2 index 1, plus a
 // position-marker grid baked into PF1 (foreground) for readability.
@@ -1577,9 +1604,11 @@ static Result<ScapResult> encode_strips_indexed(
         // map, Riemersma queue scaling, ordered offsets);
         // picker resolves x_strip[x] → row's strip palette.
         {
-            float te = dither::diffuse_raw_buffer(
+            float te = diffuse_strips(
                 src,
                 dither_settings,
+                indices,
+                preview,
                 [&](const color_space::OKLab& target,
                     std::size_t x,
                     std::size_t y) -> dither::PickResult {
@@ -3179,9 +3208,11 @@ Result<ScapResult> encode_strips_ehb_ocs(
                 }
             }
 
-            float te = dither::diffuse_raw_buffer(
+            float te = diffuse_strips(
                 src,
                 dither_settings,
+                indices,
+                preview,
                 [&](const color_space::OKLab& target,
                     std::size_t x,
                     std::size_t y) -> dither::PickResult {

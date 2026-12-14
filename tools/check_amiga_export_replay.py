@@ -8,7 +8,7 @@ import tempfile
 from PIL import Image
 
 
-def replay(stem, dpf, ham6=False):
+def replay(stem, dpf, ham=False):
     data = stem.with_suffix('.iff').read_bytes()
     chunks = {}
     pos = 12
@@ -23,10 +23,11 @@ def replay(stem, dpf, ham6=False):
     bpr = ((width + 15) // 16) * 2
     cmap = chunks[b'CMAP']
     palette = [tuple(cmap[i:i + 3]) for i in range(0, len(cmap), 3)]
-    if ham6:
-        assert depth == 6 and len(palette) == 16
+    if ham:
+        assert depth in (6, 8) and len(palette) == 1 << (depth - 2)
         assert int.from_bytes(chunks[b'CAMG'], 'big') & 0x800
-        assert all(c % 17 == 0 for rgb in palette for c in rgb)
+        if depth == 6:
+            assert all(c % 17 == 0 for rgb in palette for c in rgb)
     changes = chunks.get(b'PCHG', b'')
     flags = int.from_bytes(changes[2:4], 'big') if changes else 0
     mask = changes[20:20 + 4 * ((height + 31) // 32)] if changes else b''
@@ -79,19 +80,19 @@ def replay(stem, dpf, ham6=False):
                         for i, row in enumerate(planes))
             if dpf and index:
                 index += 1 << (depth // 2)
-            if ham6:
-                op, value = divmod(index, 16)
+            if ham:
+                op, value = divmod(index, 1 << (depth - 2))
                 if op == 0:
                     held = list(palette[value])
                 else:
                     # MODIFY blue, red or green, retaining the other two.
-                    held[(2, 0, 1)[op - 1]] = value * 17
+                    held[(2, 0, 1)[op - 1]] = value * 17 if depth == 6 else (value << 2) | (value >> 4)
                 pixels.append(tuple(held))
             else:
                 pixels.append(palette[index])
     preview = Image.open(stem.with_suffix('.png')).convert('RGB')
     preview = preview.resize((width, height), Image.Resampling.NEAREST)
-    expected = list(preview.getdata())
+    expected = struct.iter_unpack('BBB', preview.tobytes())
     mismatches = sum(a != b for a, b in zip(pixels, expected))
     assert mismatches == 0, f'{mismatches}/{len(pixels)} pixels differ'
     return flags
@@ -101,13 +102,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', required=True)
     parser.add_argument('--in', dest='source', required=True)
-    parser.add_argument('--case', choices=('aga', 'ocs', 'dpf', 'dpf-sliced', 'ham6', 'ham6-best'), required=True)
+    parser.add_argument('--case', choices=('aga', 'ocs', 'dpf', 'dpf-sliced', 'ham6', 'ham6-best',
+                                           'ham6-sliced', 'ham8', 'ham8-sliced'), required=True)
     args = parser.parse_args()
     dpf = args.case.startswith('dpf')
-    ham6 = args.case.startswith('ham6')
+    ham = args.case.startswith('ham')
     flags = ['--mode', 'lores', '--width', '320', '--height', '16']
-    if ham6:
-        flags = ['--mode', 'ham6', '--width', '97', '--height', '55']
+    if ham:
+        flags = ['--mode', args.case.split('-')[0], '--width', '97', '--height', '55']
+        if args.case.endswith('-sliced'):
+            flags += ['--sliced']
         if args.case == 'ham6-best':
             flags += ['--best']
     elif dpf:
@@ -121,8 +125,10 @@ def main():
         for suffix in ('.iff', '.png'):
             subprocess.run([args.cli, *flags, args.source, str(stem.with_suffix(suffix))],
                            check=True, capture_output=True)
-        precision = replay(stem, dpf, ham6)
-        if not dpf and not ham6:
+        precision = replay(stem, dpf, ham)
+        if ham and args.case.endswith('-sliced'):
+            assert precision == (2 if args.case.startswith('ham8') else 1)
+        if not dpf and not ham:
             assert precision == (2 if args.case == 'aga' else 1)
     print(f'PASS: {args.case} exported pixels match preview')
 

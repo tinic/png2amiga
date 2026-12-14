@@ -2792,13 +2792,11 @@ void fit_held_channels(const Image& image,
     }
 
     bool changed = false;
-    for (std::size_t i = 1; i < slots.size(); ++i) {
-        auto& entry = result.base_palette[i];
+    auto consider = [&](std::size_t index, SRGBColor candidate) {
+        auto& entry = result.base_palette[index];
         const auto old = entry;
-        auto c = linear_to_srgb8(old);
-        const auto& slot = slots[i];
-        auto fit = srgb8_to_linear({slot.r.fit(c.r), slot.g.fit(c.g), slot.b.fit(c.b)});
-        if (fit == old) continue;
+        auto fit = srgb8_to_linear(candidate);
+        if (fit == old) return;
         entry = fit;
         auto rendered = render_ham(result.planes, result.base_palette, 4);
         float next = rendered ? ssimulacra2::compute(reference, rendered->pixels()) : score;
@@ -2808,6 +2806,29 @@ void fit_held_channels(const Image& image,
             changed = true;
         } else {
             entry = old;
+        }
+    };
+    for (std::size_t i = 1; i < slots.size(); ++i) {
+        const auto& slot = slots[i];
+        if (!slot.r.count) continue;  // Every SET contributes all three channels.
+        auto c = linear_to_srgb8(result.base_palette[i]);
+        consider(i, {slot.r.fit(c.r), slot.g.fit(c.g), slot.b.fit(c.b)});
+    }
+
+    // A good mean for the held pixels can still introduce a visible
+    // fringe. Once the joint fits are complete, try one DAC step either
+    // side of each channel, keeping only gains in the decoded image.
+    for (std::size_t i = 1; i < slots.size(); ++i) {
+        if (!slots[i].r.count) continue;
+        for (auto channel : {&SRGBColor::r, &SRGBColor::g, &SRGBColor::b}) {
+            const auto center = linear_to_srgb8(result.base_palette[i]);
+            for (int offset : {-17, 17}) {
+                const int value = center.*channel + offset;
+                if (value < 0 || value > 255) continue;
+                auto neighbor = center;
+                neighbor.*channel = static_cast<std::uint8_t>(value);
+                consider(i, neighbor);
+            }
         }
     }
     if (changed) {
@@ -2870,6 +2891,117 @@ void refine_plain_ham6(const Image& image,
     }
     consider({TargetGrid::oklab});
     if (opts.external_palette.empty()) fit_held_channels(image, reference, score, result, preview);
+}
+
+// Re-search the operation stream once, after the palette search (including
+// Best). A static palette and a sliced row are both single-strip cases.
+// Neither register values nor the Copper schedule can change here.
+void refine_fixed_ham(const Image& image,
+                      const dither::Settings& settings,
+                      std::size_t beam_width,
+                      pipeline::PipelineResult& result,
+                      float& error) {
+    const auto w = image.width(), h = image.height();
+    if (w < 8 || h < 8 || !dither::uses_error_diffusion(settings.method) ||
+        settings.strength <= 0 || result.has_transparency)
+        return;
+    if (result.scap && result.strips_line_moves.size() != h) return;
+    const auto bits = result.planes.depth - 2;
+    if (bits != 4 && bits != 6) return;
+    const auto count = std::size_t{1} << bits;
+    const auto& lines = result.scanline_palettes;
+    if (lines.empty()) {
+        if (result.palette.size() < count) return;
+    } else {
+        if (lines.size() != h) return;
+        for (const auto& pal : lines)
+            if (pal.size() < count) return;
+    }
+
+    // Sliced OCS already fits palettes to perceptually snapped targets.
+    // Give the undithered signal more weight here than in the strip trial,
+    // which corrects a truncated high-nibble grid.
+    const float source_weight = result.copper ? (bits == 4 ? 0.75f : 0.5f) : 0.25f;
+    Image targets(w, h);
+    dither::diffuse_raw_buffer(
+        image,
+        settings,
+        [&](const OKLab& target, std::size_t x, std::size_t y) -> dither::PickResult {
+            auto adjusted = color_space::oklab_to_linear(target).clamped();
+            auto snap6 = [](std::uint8_t v) {
+                return expand_to_8bit(static_cast<std::uint8_t>((v * 63 + 127) / 255), 6);
+            };
+            auto c = linear_to_srgb8(adjusted);
+            auto snapped = bits == 4 ? nearest_ocs_channels(adjusted)
+                                     : srgb8_to_linear({snap6(c.r), snap6(c.g), snap6(c.b)});
+            targets[x, y] = snapped * (1.0f - source_weight) + image[x, y] * source_weight;
+            return {color_space::linear_to_oklab(snapped), 0.5f};
+        });
+
+    Image preview(w, h);
+    std::vector<std::uint8_t> ops(w * h);
+    std::vector<float> errors(h);
+    pipeline::parallel_for(h, [&](std::size_t y) {
+        auto pal = lines.empty() ? result.palette : lines[y];
+        pal.resize(count);
+        std::vector<HamPrecomp> pres;
+        std::vector<std::vector<SRGBColor>> colors;
+        std::vector<std::span<const SRGBColor>> spans;
+        std::vector<std::uint16_t> index(w);
+        auto snapshot = [&]() {
+            pres.emplace_back(std::span<const Color3f>{pal}, bits);
+            auto& row = colors.emplace_back(count);
+            std::transform(pal.begin(), pal.end(), row.begin(), linear_to_srgb8);
+            spans.emplace_back(row);
+        };
+        snapshot();
+        if (result.scap) {
+            // The row snapshot already includes hblank. Ignore WAITs and
+            // filler writes. A visible MOVE changes SET from its landing
+            // pixel onward. The held color survives every boundary.
+            const auto& slots = strips::kStrips6bplHam6.slots;
+            for (const auto& move : result.strips_line_moves[y]) {
+                if (move.kind != strips::ScapOpKind::kMove || move.reg >= count ||
+                    move.slot_index < 0)
+                    continue;
+                auto slot = static_cast<std::size_t>(move.slot_index);
+                if (slot >= slots.size()) continue;
+                auto x = static_cast<std::size_t>(slots[slot].pixel_x);
+                if (x >= w) continue;
+                pal[move.reg] = palette::ocs_to_linear(move.rgb_ocs);
+                snapshot();
+                std::fill(index.begin() + static_cast<std::ptrdiff_t>(x),
+                          index.end(),
+                          static_cast<std::uint16_t>(pres.size() - 1));
+            }
+        }
+        auto held = colors[0][0];
+        auto row = encode_scanline_dp_per_strip(
+            targets.row(y), held, pres, spans, index, beam_width, HamMetric::oklab2);
+        errors[y] = row.error;
+        for (std::size_t x = 0; x < w; ++x) {
+            ops[y * w + x] = row.values[x];
+            auto [ctrl, data] = split_ham_value(row.values[x], bits);
+            if (ctrl == 0) held = colors[index[x]][data];
+            if (ctrl == 1) held.b = expand_to_8bit(data, bits);
+            if (ctrl == 2) held.r = expand_to_8bit(data, bits);
+            if (ctrl == 3) held.g = expand_to_8bit(data, bits);
+            preview[x, y] = srgb8_to_linear(held);
+        }
+    });
+    ssimulacra2::PrecomputedSource reference;
+    reference.prepare(image.pixels(), w, h);
+    if (!(ssimulacra2::compute(reference, preview.pixels()) >
+          ssimulacra2::compute(reference, result.rendered.pixels())))
+        return;
+    auto planes = bitplane::encode(ops, w, h, result.planes.depth);
+    if (!planes) return;
+    result.planes = *std::move(planes);
+    result.rendered = std::move(preview);
+    double total = 0;
+    for (float value : errors)
+        total += static_cast<double>(value);
+    error = static_cast<float>(total);
 }
 
 // ===========================================================================

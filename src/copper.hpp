@@ -372,4 +372,18 @@ Result<Image> render_copper_capped(const bitplane::BitplaneData& planes,
                                    bool is_lace,
                                    amiga::Chipset chipset);
 
+// Try the other serpentine phase only after the planner has picked a
+// schedule. Render the actual packed planes, including field-specific
+// clipping, before replacing the incumbent.
+void refine_sliced_pixels(const Image& image,
+                          const dither::Settings& settings,
+                          const CopperResult& plan,
+                          bool ehb,
+                          bool lace,
+                          amiga::Chipset chipset,
+                          bitplane::BitplaneData& planes,
+                          std::vector<std::uint8_t>& indices,
+                          Image& preview,
+                          float& error);
+
 }  // namespace png2amiga::copper

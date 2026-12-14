@@ -950,7 +950,8 @@ float dither_rows(const Image& image,
                   const std::vector<bool>& excluded_mask,
                   std::size_t num_colors,
                   std::vector<std::uint8_t>& all_indices,
-                  std::span<const std::size_t> row_slots = {}) {
+                  std::span<const std::size_t> row_slots = {},
+                  bool reverse_start = false) {
     const auto width = image.width();
     const auto height = image.height();
     // Pre-convert each row's sliced palette to OKLab once. excluded_mask
@@ -981,9 +982,7 @@ float dither_rows(const Image& image,
     float total_error = dither::diffuse_raw_buffer(
         image,
         dither_settings,
-        [&](const color_space::OKLab& target,
-            std::size_t x,
-            std::size_t y) -> dither::PickResult {
+        [&](const color_space::OKLab& target, std::size_t x, std::size_t y) -> dither::PickResult {
             auto& pal_lab = pal_lab_per_row[y];
             std::size_t k = 0;
             color_space::OKLab chosen{};
@@ -1000,7 +999,8 @@ float dither_rows(const Image& image,
                                                           : cand_to_full_per_row[y][k];
             all_indices[y * width + x] = full_idx;
             return {chosen, thr};
-        });
+        },
+        reverse_start);
 
     // DBS / Smooth post-pass for sliced. The base picker above already
     // picked a sensible per-row palette index per pixel; DBS sweeps
@@ -3170,6 +3170,55 @@ Result<Image> render_copper_capped(const bitplane::BitplaneData& planes,
     }
 
     return result;
+}
+
+// Try the other serpentine phase only after the planner has picked a
+// schedule. Render the actual packed planes, including field-specific
+// clipping, before replacing the incumbent.
+void refine_sliced_pixels(const Image& image,
+                          const dither::Settings& settings,
+                          const CopperResult& plan,
+                          bool ehb,
+                          bool lace,
+                          amiga::Chipset chipset,
+                          bitplane::BitplaneData& planes,
+                          std::vector<std::uint8_t>& indices,
+                          Image& preview,
+                          float& error) {
+    const auto w = image.width(), h = image.height();
+    if (w < 8 || h < 8 || !plan.zones.empty() || !settings.serpentine || settings.strength <= 0 ||
+        !dither::uses_error_diffusion(settings.method))
+        return;
+    const auto count = std::size_t{1} << planes.depth;
+    std::vector<std::vector<Color3f>> expanded;
+    if (ehb) {
+        expanded.reserve(h);
+        for (const auto& row : plan.scanline_palettes)
+            expanded.push_back(palette::make_ehb_palette(row).colors);
+    }
+    const auto& palettes = ehb ? expanded : plan.scanline_palettes;
+    if (palettes.size() != h) return;
+    for (const auto& row : palettes)
+        if (row.size() < count) return;
+    std::vector<std::uint8_t> trial(w * h);
+    float trial_error = dither_rows(image, settings, palettes, {}, count, trial, {}, true);
+    if (trial == indices) return;
+    auto packed = bitplane::encode(trial, w, h, planes.depth);
+    if (!packed) return;
+    auto shown =
+        ehb ? render_copper(*packed, palettes)
+            : render_copper_capped(
+                  *packed, palettes, plan.base_palette, plan.changes_per_line, lace, chipset);
+    if (!shown) return;
+    ssimulacra2::PrecomputedSource reference;
+    reference.prepare(image.pixels(), w, h);
+    if (ssimulacra2::compute(reference, shown->pixels()) >
+        ssimulacra2::compute(reference, preview.pixels())) {
+        preview = *std::move(shown);
+        indices = std::move(trial);
+        planes = *std::move(packed);
+        error = trial_error;
+    }
 }
 
 }  // namespace png2amiga::copper

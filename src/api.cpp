@@ -3057,6 +3057,56 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                 rendered[x, y] = snapped;
                 return {color_space::linear_to_oklab(snapped), 0.5f};
             });
+        // Independent channel rounding can amplify a small error in
+        // luminance. Try the surrounding BGR555 cube in OKLab, letting
+        // the same diffusion kernel carry the selected color's residual.
+        if (!has_transparency && dither::uses_error_diffusion(dith.method) && dith.strength > 0) {
+            Image trial(w, h);
+            std::vector<std::uint16_t> codes(w * h);
+            float trial_error = dither::diffuse_raw_buffer(
+                *image,
+                dith,
+                [&](const color_space::OKLab& target,
+                    std::size_t x,
+                    std::size_t y) -> dither::PickResult {
+                    auto c = color_space::linear_to_srgb(
+                        color_space::oklab_to_linear(target).clamped());
+                    auto lower = [](float v) {
+                        return std::min(30, static_cast<int>(v * 31));
+                    };
+                    int r = lower(c.r), g = lower(c.g), b = lower(c.b);
+                    auto byte = [](int v) {
+                        return static_cast<std::uint8_t>((v << 3) | (v >> 2));
+                    };
+                    float best = std::numeric_limits<float>::infinity();
+                    color_space::OKLab chosen{};
+                    for (int i = 0; i < 8; ++i) {
+                        int red = r + (i & 1);
+                        int green = g + ((i >> 1) & 1);
+                        int blue = b + (i >> 2);
+                        auto pixel = color_space::srgb_u8_to_linear(
+                            byte(red), byte(green), byte(blue));
+                        auto lab = color_space::linear_to_oklab(pixel);
+                        float loss = color_space::fma_dist_sq(target, lab);
+                        if (loss < best) {
+                            best = loss;
+                            chosen = lab;
+                            codes[y * w + x] = static_cast<std::uint16_t>(red | (green << 5) |
+                                                                          (blue << 10));
+                            trial[x, y] = pixel;
+                        }
+                    }
+                    return {chosen, 0.5f};
+                });
+            ssimulacra2::PrecomputedSource reference;
+            reference.prepare(image->pixels(), w, h);
+            if (ssimulacra2::compute(reference, trial.pixels()) >
+                ssimulacra2::compute(reference, rendered.pixels())) {
+                rendered = std::move(trial);
+                words = std::move(codes);
+                total_error = trial_error;
+            }
+        }
         for (auto word : words) {
             raw.push_back(static_cast<std::uint8_t>(word & 0xFF));
             raw.push_back(static_cast<std::uint8_t>((word >> 8) & 0xFF));
@@ -3263,6 +3313,16 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
         if (has_transparency) {
             for (std::size_t i = 0; i < tmask.size(); ++i)
                 if (tmask[i]) result.rendered.pixels()[i] = Color3f{0, 0, 0};
+        }
+        if ((options.copper || mode == amiga::Mode::ham8 || is_aga) && !ham_opts.greedy &&
+            ham_opts.metric == ham::HamMetric::oklab2) {
+            const std::size_t cap = !options.copper ? 4 : mode == amiga::Mode::ham6 ? 12 : 8;
+            ham::refine_fixed_ham(
+                *image,
+                {ham_opts.dither_method, ham_opts.dither_strength, ham_opts.error_clamp},
+                std::min(cap, ham_opts.beam_width),
+                result,
+                ham_result->total_error);
         }
         result.finalize_psnr(*image, ham_result->total_error);
         return result;
@@ -3633,6 +3693,18 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                 if (options.on_progress) options.on_progress(1.0f, "done");
             }
 
+            if (!has_transparency && options.reserves.empty()) {
+                copper::refine_sliced_pixels(*image,
+                                             dith,
+                                             winner->copper_result,
+                                             true,
+                                             options.interlace,
+                                             chipset,
+                                             winner->planes,
+                                             winner->indices,
+                                             winner->rendered,
+                                             winner->total_error);
+            }
             auto& first_pal = winner->copper_result.scanline_palettes[0];
             PipelineResult result;
             result.rendered = std::move(winner->rendered);
@@ -4512,6 +4584,19 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                                 copper_result->changes_per_line);
         if (!preview) return std::unexpected{preview.error()};
 
+        if (!has_transparency && sliced_excluded.empty()) {
+            copper::refine_sliced_pixels(*image,
+                                         dith,
+                                         *copper_result,
+                                         false,
+                                         options.interlace,
+                                         chipset,
+                                         copper_result->planes,
+                                         slot_indices,
+                                         *preview,
+                                         copper_result->total_error);
+        }
+
         // Dual-playfield expansion (copper path): same as standard branch —
         // expand to 2N planes with PF1 zeroed, prepend pf2_base zero
         // entries to each palette, and shift each copper write target
@@ -4841,6 +4926,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
             }
         }
 
+        if (strips_ham6 && !options.ham_fast && options.ham_metric == "oklab2") {
+            ham::refine_fixed_ham(*image, strips_dith, 8, result, strips_res->total_error);
+        }
         result.finalize_psnr(*image, strips_res->total_error);
         return result;
     }
