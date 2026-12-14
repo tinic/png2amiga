@@ -286,11 +286,19 @@ giving color errors more weight than brightness errors when choosing
 the next register. This can preserve fine lines and dark texture at
 the cost of slower encoding and sometimes greater per-channel color error.
 
-For 4–256 colors, the final diffusion pass holds the pixel indices fixed
+For 4–256 colors, the channel fit holds the pixel indices fixed
 and tries moving each used, unlocked red, green and blue channel by one
 hardware level. A move must improve SSIMULACRA2 without increasing average
 strong-edge, shadow or 8×8 brightness error. Individual edges can still
 lose or gain contrast. The extra scoring takes longer on large palettes.
+
+For 1–8 bitplanes, plain Lores and Hires also compare 4×4 patches from
+full-image diffusion passes using the same palette and requested kernel.
+At 64–256 colors they also compare 8×8 patches. This can recover thin
+strokes when different parts of the image need different amounts of
+error feedback. At 4–16 colors the encoder refits the inks if the pattern
+changes. The search checks the whole frame for higher SSIMULACRA2 and
+rejects increases in average step error, including across patch boundaries.
 
 Locked colors stay fixed. The extra diffusion search skips fixed palettes,
 reserves, transparency, Sliced and Strips. When comparing regular modes
@@ -850,8 +858,8 @@ entries between rows and Strips can also change them within a row.
 
 |     | Encoder     | Mode                              | PSNR (dB) | SSIMULACRA2 | Time (s) |
 |:---:|-------------|-----------------------------------|----------:|------------:|---------:|
-| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.10     | **87.54**   |    38.85 |
-| 🟦 | png2amiga   | lores d=8 AGA                     | 29.19     | 87.32       |    17.66 |
+| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.17     | **87.59**   |    35.92 |
+| 🟦 | png2amiga   | lores d=8 AGA                     | 29.31     | 87.35       |    17.47 |
 | 🟦 | pngquant    | libimagequant 256 (`--speed 1`)   | 33.61     | 80.13       |     0.06 |
 | 🟦 | ffmpeg      | 256 (`palettegen`+FS)†            | 31.18     | 78.61       |     0.06 |
 | 🟪 | png2amiga   | HAM6 + sliced + strips            | 32.06     | 76.89       |    48.09 |
@@ -873,8 +881,8 @@ entries between rows and Strips can also change them within a row.
 | 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |    49.62 |
 | 🟩 | png2amiga   | EHB (no copper)                   | 24.21     | 61.86       |     1.95 |
 | 🟪 | abc         | SHAM6 (`-floyd`)                  | 26.66     | 60.59       |     1.22 |
-| 🟧 | png2amiga   | lores d=5 + best                  | 22.50     | 60.56       |    68.27 |
-| 🟧 | png2amiga   | lores d=5                         | 23.18     | 58.67       |     2.33 |
+| 🟧 | png2amiga   | lores d=5 + best                  | 22.50     | 60.56       |    59.33 |
+| 🟧 | png2amiga   | lores d=5                         | 23.22     | 59.61       |     3.01 |
 | 🟧 | pngquant    | libimagequant 32 (`--speed 1`)    | 26.08     | 51.14       |     0.48 |
 | 🟩 | ham_convert | EHB (`dither_fs`)                 | 25.82     | 49.68       |     6.06 |
 | 🟧 | ham_convert | ocs32 (`dither_fs`)               | 24.42     | 37.70       |     6.08 |
@@ -887,9 +895,9 @@ entries between rows and Strips can also change them within a row.
 | 🟧 | gifsicle    | 32 (`--dither floyd-steinberg`)†  | 20.84     | 15.70       |     0.18 |
 
 † These entries use unconstrained palettes. At 32 colors,
-plain png2amiga scores 58.67 SSIMULACRA2 and 23.18 dB PSNR,
+plain png2amiga scores 59.61 SSIMULACRA2 and 23.22 dB PSNR,
 compared with 51.14 and 26.08 dB for pngquant. At 256 colors, png2amiga
-AGA Best scores 87.54 and 29.10 dB,
+AGA Best scores 87.59 and 29.17 dB,
 compared with 80.13 and 33.61 dB for pngquant.
 
 (Tools not included: `pngnq-s9` — sources broken at all known

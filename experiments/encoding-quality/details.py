@@ -68,11 +68,15 @@ def metrics(source, decoded):
             # Reversing the scan negates both the slope and the error.
             adjacent.append(np.sign(strong[mask]) * error[:, ::direction][:, 1:][mask])
     adjacent = np.concatenate(adjacent)
+    # Include the transition into a partial patch. Compare the slope
+    # across each 4x4 boundary with the source, including flat areas.
+    seams = np.concatenate([np.diff(out - ref, axis=i).swapaxes(i, 0)[3::4].ravel()
+                            for i in (0, 1)])
 
     return dict(edges=int(edge.sum()), edge_mae=mean(abs(directed)),
                 loss=mean(np.maximum(-directed, 0)), excess=mean(np.maximum(directed, 0)),
                 adjacent_pairs=int(adjacent.size), adjacent_mae=mean(abs(adjacent)),
-                edge_return=mean(np.maximum(-adjacent, 0)),
+                edge_return=mean(np.maximum(-adjacent, 0)), seam_mae=mean(abs(seams)),
                 gradient_mae=mean(abs(delta)), dark_pairs=int(dark.sum()),
                 dark_mae=mean(abs(delta[dark])), block_mae=mean(abs(blocks(ref) - blocks(out))),
                 rgb_mae=round(float(np.abs(source.astype(float) - decoded).mean()), 5))

@@ -407,6 +407,60 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
     return r;
 }
 
+// Compare two complete diffusion patterns on the same hardware palette.
+// Keep small groups of dots together, since their mean can reproduce a
+// shade that no individual dot can. Never increase a patch's tone error.
+bool select_patches(const dither::PrecomputedImage& image,
+                    const std::vector<Color3f>& palette,
+                    dither::DitherResult& frame,
+                    const dither::DitherResult& other,
+                    std::size_t side,
+                    bool favor_steps) {
+    std::array<float, 256> levels;
+    for (std::size_t k = 0; k < palette.size(); ++k)
+        levels[k] = luma_of(linear_to_srgb(palette[k]));
+    const auto w = image.width, h = image.height;
+    bool changed = false;
+    for (std::size_t y = 0; y < h; y += side) {
+        for (std::size_t x = 0; x < w; x += side) {
+            const auto bottom = std::min(h, y + side), right = std::min(w, x + side);
+            auto cost = [&](const dither::DitherResult& pattern) {
+                auto error = [&](std::size_t i) {
+                    return levels[pattern.indices[i]] - luma_of(image.image_s[i]);
+                };
+                float sum = 0, pixels = 0, boxes = 0, steps = 0;
+                for (auto row = y; row < bottom; ++row) {
+                    for (auto col = x; col < right; ++col) {
+                        const auto i = row * w + col;
+                        const float e = error(i);
+                        sum += e;
+                        pixels += e * e;
+                        if (col > x) steps += std::abs(e - error(i - 1));
+                        if (row > y) steps += std::abs(e - error(i - w));
+                        if (row > y && col > x) {
+                            const float box = e + error(i - 1) + error(i - w) + error(i - w - 1);
+                            boxes += box * box;
+                        }
+                    }
+                }
+                // One rule favors contrast, the other includes overlapping
+                // 2x2 sums to penalize clusters of too many light or dark dots.
+                return std::pair{pixels + (favor_steps ? 0.25f * steps : boxes + 0.1f * steps),
+                                 std::abs(sum)};
+            };
+            const auto [old_cost, old_tone] = cost(frame);
+            const auto [new_cost, new_tone] = cost(other);
+            if (new_cost >= old_cost || new_tone > old_tone) continue;
+            for (auto row = y; row < bottom; ++row)
+                std::copy_n(other.indices.data() + row * w + x,
+                            right - x,
+                            frame.indices.data() + row * w + x);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
 }  // namespace
 
 // Match details.py's byte rounding and thresholds for horizontal and
@@ -421,7 +475,7 @@ DetailError detail_error(const dither::PrecomputedImage& image,
     std::array<int, 256> levels;
     for (std::size_t k = 0; k < palette.size(); ++k)
         levels[k] = luma(linear_to_srgb(palette[k]));
-    std::int64_t sum = 0;
+    std::int64_t sum = 0, loss = 0;
     std::size_t count = 0;
     const auto w = image.width;
     DetailError error;
@@ -440,16 +494,23 @@ DetailError detail_error(const dither::PrecomputedImage& image,
         auto compare = [&](std::size_t j) {
             const int neighbor = luma(image.image_s[j]);
             const int step = src - neighbor;
-            const int delta = std::abs(decoded - levels[frame.indices[j]] - step);
+            const int residual = decoded - levels[frame.indices[j]] - step;
+            const int delta = std::abs(residual);
+            error.steps += delta;
             if (std::max(src, neighbor) < 32 * 10000) error.dark += delta;
             if (std::abs(step) < 20 * 10000) return;
             sum += delta;
+            loss += std::max(0, step > 0 ? -residual : residual);
             ++count;
         };
         if (i % w) compare(i - 1);
         if (i >= w) compare(i - w);
     }
-    if (count) error.edge_mae = static_cast<float>(sum) / (10000 * static_cast<float>(count));
+    if (count) {
+        const float scale = 10000 * static_cast<float>(count);
+        error.edge_mae = static_cast<float>(sum) / scale;
+        error.edge_loss = static_cast<float>(loss) / scale;
+    }
     return error;
 }
 
@@ -503,6 +564,55 @@ void refine_regular(const Image& source,
         }
     };
 
+    auto update_error = [&] {
+        output.total_error = 0;
+        for (std::size_t i = 0; i < output.indices.size(); ++i)
+            output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
+                                                                      colors[output.indices[i]]);
+    };
+    // A reduction in overshoot can conceal flattened edges. Limit the
+    // increase in mean contrast loss to 0.1 byte through the final refit.
+    std::optional<DetailError> patch_limit;
+    auto preserves_steps = [&](const DetailError& error) {
+        return !patch_limit || (error.steps <= patch_limit->steps &&
+                                error.edge_loss <= patch_limit->edge_loss + 0.1f);
+    };
+    auto refine_patches = [&] {
+        if (search != RegularSearch::indexed) return;
+        const auto start = best;
+        patch_limit = detail_error(precomputed, colors, output);
+        auto compare_size = [&](const dither::DitherResult& other, std::size_t side) {
+            for (bool favor_steps : {false, true}) {
+                auto trial = output;
+                if (!select_patches(precomputed, colors, trial, other, side, favor_steps)) continue;
+                // Include steps crossing patch boundaries and partial tiles.
+                const auto error = detail_error(precomputed, colors, trial);
+                if (error.preserves(*patch_limit) && preserves_steps(error))
+                    test(colors, std::move(trial));
+            }
+        };
+        const bool mono = colors.size() == 2;
+        auto compare = [&](float gain, Decision pick, bool reverse = false) {
+            const auto other = diffuse(
+                precomputed, colors, settings, 0, mono ? 0.f : 1.f, reverse, gain, mono, pick);
+            compare_size(other, 4);
+            if (large) compare_size(other, 8);
+        };
+        if (mono) {
+            for (float gain : {0.85f, 1.f}) {
+                for (float edge : {0.f, 64.f, 512.f})
+                    compare(gain, {.luma_edge = edge});
+                compare(gain, {.mono_detail = 1.5f, .mono_phase = 0.15f}, true);
+            }
+        } else {
+            for (bool opsin : {false, true})
+                for (float gain : {1.f, 1.25f})
+                    for (float feedback : {0.5f, 1.f})
+                        compare(gain, {3, 1.4f, 0, feedback, opsin});
+        }
+        if (best > start) update_error();
+    };
+
     if (colors.size() == 2 && !fixed) {
         // Fixed black and white. Color error cannot be represented at any
         // future pixel. Try carrying only luma with either the usual OKLab
@@ -538,6 +648,7 @@ void refine_regular(const Image& source,
         }
         stroke(0.85f, 512, 1.5f, 0.08f);
         stroke(0.85f, 512, 1.5f, 0.15f);
+        refine_patches();
         return;
     }
 
@@ -677,7 +788,8 @@ void refine_regular(const Image& source,
                     auto next = grid.snap(color_space::srgb_to_linear((rgb + step * sign).clamped()));
                     if (std::find(colors.begin(), colors.end(), next) != colors.end()) continue;
                     colors[k] = next;
-                    if (detail_error(precomputed, colors, output).preserves(limit)) {
+                    const auto error = detail_error(precomputed, colors, output);
+                    if (error.preserves(limit) && preserves_steps(error)) {
                         const auto score = score_indexed(ref, colors, output.indices);
                         if (score > best + 0.001f) {
                             best = score;
@@ -688,12 +800,7 @@ void refine_regular(const Image& source,
                 }
             }
         }
-        if (best > start) {
-            output.total_error = 0;
-            for (std::size_t i = 0; i < output.indices.size(); ++i)
-                output.total_error += color_space::perceptual_distance_sq(
-                    source.pixels()[i], colors[output.indices[i]]);
-        }
+        if (best > start) update_error();
     };
     if (fixed) {
         fit_channels();
@@ -729,6 +836,7 @@ void refine_regular(const Image& source,
             if (grid.code == kBgr555.code) try_pick({3, 1.4f, 0, 0.75f, true});
         }
         if (guard_all) fit_channels();
+        refine_patches();
         return;
     }
 
@@ -848,5 +956,9 @@ void refine_regular(const Image& source,
     }
     if (n >= 8) refine_decisions();
     fit_channels();
+    const auto before_patches = best;
+    refine_patches();
+    // A different dot pattern can change the best ink even on RGB444.
+    if (n <= 16 && best > before_patches) fit_channels();
 }
 }  // namespace png2amiga::palette_pairs

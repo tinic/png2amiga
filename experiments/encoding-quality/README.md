@@ -2474,3 +2474,262 @@ for a 0.00005 increase on Asterix at width 640.
   Compare one-pixel returns at strip boundaries and replay first and
   last uses. Include HAM6 and HAM8 as controls. Rotate to CPC Plus
   two-ink learned endpoints or SMS RGB222 next among other families.
+
+## 2026-12-14 · Spacing and contrast in regular indexed output
+
+Starting from 43a8bc15 (encoder d3284c95), with a clean wrapper
+snapshot and a successful web build and push. Retain the earlier
+full-frame HAM6 Strips result at 320 pixels with Atkinson and default
+swaps, from 360bb4af to abe87528. Fantasy.jpg improved from 79.25 to
+79.67 S2 and photo.jpg from 66.99 to 67.22.
+
+### Baseline inspection
+
+Reused native 224×144 digit crops with detail_fixture.py --contrast.
+Of the 4,449 dark digit steps of four or more byte levels, 100% were
+flat at one plane, 58.5% at Hires 16 and 5.75%, 0.58% and 0% at AGA
+64, 128 and 256. Mean signed contrast was 0, 6.10, 6.19, 6.36 and
+6.63 respectively, against 6.64 in the source. A good mean can hide
+missing strokes. One plane is constrained to black and white. Each
+new white dot on a uniform dark patch introduces a large step. At
+Hires 16 the first two neutral inks were black and #111111. Check
+whether a picker aware of the spacing of nearby inks can preserve
+more strokes, and compare against changing the inks themselves.
+
+### Development screens
+
+- Reconstruct a palette from each saved preview's unique colors plus
+  black. Keep black fixed. The screen omits unused colors and sorts by
+  RGB, so confirm integrated winners separately. Compare all trials
+  to the finished frame on S2, strong steps, dark steps and 8×8 tone.
+- Bracket source luma in the sorted palette and use the gap to scale
+  the lightness decision offset. Try damping by up to 60% at gaps
+  smaller than 16 or 4 byte levels and the converse for wide gaps.
+  No win over constant feedback at Hires 16 or Lores 8 on eight crops
+  each. At AGA 64–256 only grungy at 256 improved (+0.067 S2).
+  For black and white the gap is constant. Screening 120 midpoint
+  variants varying gain, feedback, scan phase and tap attenuation
+  helped only shooter (+0.65 S2). Drop these full-frame searches.
+- Also try up to four more palette exchanges, scaling OKLab lightness
+  by 1, 1.73 or 3 for both addition and removal costs. Grungy gained
+  0.23 at Hires 16 with the largest scale. At four colors chuck29
+  gained 3.07 with two ordinary exchanges, opsin lightness and luma
+  gain 1.35. No wins at eight colors. Local selection below did better
+  on both images without new exchanges.
+- Compare patches from two full serpentine diffusion passes on the
+  same palette. Never reset the residual stream at a patch boundary.
+  With 8×8 or 16×16 regions, rank by squared pixel error plus weighted
+  squared mean error and optionally absolute gradient error. Among
+  eight images per depth the best variants helped 4, 7, 4 and 6 at
+  1–4 planes. Instead require absolute mean error to stay level or
+  improve separately in each patch. Test 4×4 and 8×8 regions, adding
+  the squared sums of overlapping 2×2 luma residuals to the pixel cost
+  to discourage clumps. The best variants helped 8, 8, 7 and 8.
+- Start from the finished automatic palette. Try both lightness models,
+  chroma feedback 1.4, luma feedback 0.5 or 1 and luma gains 1 or 1.25.
+  On black and white use midpoint patterns with and without edge
+  attenuation plus a reverse-phase stroke candidate. Compare two local
+  costs in normalized sRGB luma. Add 0.25 times absolute step error
+  to squared pixel error, or use 0.1 plus the 2×2 term. Test each
+  against the latest winner, with all detail limits anchored to the
+  pre-patch frame. Include partial patches at both borders.
+- At AGA 64–256, testing 8×8 as well as 4×4 on the same diffusion
+  passes raised the 64-color Asterix gain from 0.05 to 0.12 and
+  128-color chuck29 from 0.11 to 0.17. At 256 the fixture's S2 tied
+  at two decimals but edge error fell by 0.008. At 4–16 colors try
+  refitting unlocked channels to the changed index pattern. Three
+  of 36 trials gained more S2, including +1.03 on four-color digits
+  and +0.39 on Hires space3. RGB MAE increased on all three.
+- The first integrated 4×4 result on monochrome ramps gained 1.82 S2
+  but strong-edge loss rose 13.55 → 48.93 as excess fell 86.51 → 41.31.
+  At four colors the same crop gained 0.04 but the all-step MAE rose
+  6.74 → 8.43. Add an all-step ceiling and tolerate at most 0.1 level
+  more mean loss on strong edges, including any second channel fit.
+  Keep the original strong-edge, near-black and 8×8 guards.
+
+### Measurement protocol
+
+Use the 224×144 opaque center crops of Asterix, chuck29, space3,
+ramps, grungy, fantasy and shooter and the native antialiased digit
+fixture. For AGA omit fantasy and shooter. For the four other kernels
+use the fixture, Asterix, chuck29 and space3. Use --no-scale with
+identical lossless inputs to both encoders. Use Hires for four planes
+with Floyd–Steinberg, Lores otherwise. Chipset is AGA at 6–8 planes
+and OCS below. Store native previews after inverting the CLI display
+scaling in `build/encoding-quality/43a8bc15-strokes` for local review.
+Use the base and guard suffixes for the released and final frames.
+
+Reuse unchanged Floyd–Steinberg baselines from ink-detail (one plane),
+channels-detail (2–5 planes) and refill-detail (6–8 planes).
+Checked the source and decoded arrays against their saved metrics.
+Use the starting Release CLI for the remaining baseline settings.
+Score both native outputs with that binary's --score-vs. For example,
+the AGA ramps are pixel exact (100), while the CLI reports 99.85
+internally. Count ties at two decimals. The seam column in details.py
+measures absolute luma slope error between columns 3 and 4, 7 and 8
+and so on, and likewise for rows. This includes every 8×8 boundary.
+The contrast and one-pixel return metrics are the same as before.
+The return metric also includes dither noise and is not a direct
+estimate of visible halo strength.
+
+### Further path inspection
+
+- CPC Plus chooses RGB444 inks by brute force, then performs a joint
+  fit and a pair fit. The classic four-ink shortlist bypasses Plus.
+  For Plus Mode 2 try the new local selection with the actual two
+  ink lightnesses and their chroma, since a midpoint of 0.5 would
+  assume fixed black and white. Measure against the GRB words.
+- SMS and Game Gear choose between two palettes before mirrored cell
+  diffusion and tile merging. A patch choice can increase the number
+  of distinct tiles even when the local rendering improves. Try
+  scoring the same 8×8 tile in both palettes after merging, with the
+  original flip flags and tile ID fixed. Compare the CRAM and tilemap
+  replay against the prepared source, particularly repeated lettering.
+- The following measurements cover plain Amiga indexed output.
+  CPC Plus and SMS observations above are code inspection only.
+
+### Native decoded quality
+
+[74 paired crops](patches-detail.csv) gained 0.889 S2 on average.
+There were 58 wins, 16 ties and no losses at two decimals. Mean
+strong-edge error fell on 59 pairs and all-step error on 60. Neither
+increased on any pair. The table reports mean change including ties,
+with at least 100 near-black pairs required for the dark column.
+The first eight rows use Floyd–Steinberg.
+
+| Mode | Wins / cases | ΔS2 | Δ edge MAE | Δ loss | Δ excess | Δ dark MAE | Δ 8×8 MAE | Δ return | Δ seam MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Lores 2 | 7 / 8 | +1.246 | −7.797 | −6.692 | −1.106 | −0.115 | −1.199 | −3.737 | −24.755 |
+| Lores 4 | 8 / 8 | +2.433 | −0.448 | −0.794 | +0.346 | −2.060 | −0.281 | −1.299 | −2.648 |
+| Lores 8 | 6 / 8 | +0.775 | −0.418 | −0.285 | −0.133 | −0.265 | −0.130 | −0.389 | −0.720 |
+| Hires 16 | 8 / 8 | +0.779 | −0.198 | −0.137 | −0.061 | −0.385 | −0.153 | −0.376 | −0.558 |
+| Lores 32 | 6 / 8 | +0.339 | −0.143 | −0.090 | −0.053 | −0.144 | −0.042 | −0.131 | −0.262 |
+| AGA 64 | 5 / 6 | +0.090 | −0.094 | −0.062 | −0.031 | −0.039 | −0.026 | −0.038 | −0.069 |
+| AGA 128 | 3 / 6 | +0.048 | −0.051 | −0.031 | −0.020 | −0.041 | −0.012 | −0.016 | −0.042 |
+| AGA 256 | 1 / 6 | +0.012 | −0.003 | −0.002 | −0.001 | −0.0003 | −0.002 | −0.001 | −0.004 |
+| Lores 2 Atkinson | 4 / 4 | +1.055 | −3.418 | −5.223 | +1.805 | 0 | −0.789 | −2.290 | −11.068 |
+| Lores 4 Sierra Lite | 4 / 4 | +2.488 | −0.917 | −1.171 | +0.253 | −1.301 | −0.183 | −1.182 | −3.257 |
+| Lores 8 Stucki | 2 / 4 | +0.823 | −0.305 | −0.139 | −0.166 | −0.207 | −0.107 | −0.536 | −0.564 |
+| Lores 16 Jarvis | 4 / 4 | +0.720 | −0.232 | −0.091 | −0.141 | −0.348 | −0.178 | −0.308 | −0.356 |
+
+- On Hires digits, dark stroke contrast moved from 6.10 to 6.83
+  against 6.64 in the source. The flat fraction fell from 58.5% to
+  52.8%. Including weak steps, digit error fell 6.86 → 6.25,
+  horizontal line error 7.68 → 6.48, vertical 6.83 → 6.08 and
+  checker 7.39 → 6.86. Dark digits at AGA 64 went from 5.75% to
+  4.14% flat. Black and white still loses every dark fixture stroke.
+- Four-color digits gained 4.02 S2. More of the midtone strokes
+  survive, but the light band still washes out and the dark vertical
+  lines are nearly absent. Dark digit contrast rose 3.22 → 3.45
+  while the flat fraction rose slightly from 79.07% to 79.39%.
+  On monochrome grungy, the regular checker gives way to short
+  vertical runs. The texture is visibly coarser despite +4.19 S2.
+- On Hires space3 the blue field around the helmet looks smoother.
+  S2 rose 43.63 → 46.23, edge error fell 12.65 → 12.44 and dark
+  error 7.36 → 6.31. It also had the largest of 18 RGB MAE increases
+  (+0.185). Step error at patch boundaries increased once (+0.00017
+  on AGA 256 chuck29). Contrast loss rose three times, at most 0.026.
+  Excess rose 21 times, up to 4.45 on one-plane Atkinson chuck29.
+  One-pixel returns increased five times, at most 0.461 on one-plane
+  Atkinson space3 (+0.01 S2). Compare a guard on these returns.
+- The final guard keeps the original monochrome ramps and recovers
+  a +0.03 four-color win with all-step MAE 6.74 → 6.48. At 32 colors
+  ramps still ties with 4.27 excess on strong edges. The patch search
+  cannot invent a missing ink.
+
+### Full frames and cost
+
+[20 held-out frames](patches.csv) used default geometry and
+Floyd–Steinberg. Take every other row within each matching mode in
+ink.csv (Lores 1 plane) and channels.csv (2–5 planes), starting with
+the first. Reuse the latest matching candidate as the baseline. The
+final search averaged +0.324 S2, 12 wins, eight ties and no losses
+at CLI precision. Both the one- and two-plane sets won four of four
+(+0.258 and +0.565). Lores eight colors tied on all four. Hires 16
+won once (+0.200 mean) and Lores 32 won three times (+0.595 mean).
+The eight-color development crop gains did not carry over to this set.
+
+Compare child CPU seconds including startup and ILBM writing, alternating
+binary order on the unscaled Asterix and digit crops. These are means
+of two inputs at each depth, with a concurrent native build. At one
+plane the cost was 0.148 → 0.234, two planes 0.317 → 0.466, Hires
+four planes 1.018 → 1.149, five planes 1.227 → 1.410 and AGA six
+planes 2.656 → 3.045 seconds. The additional passes use the same
+prepared image and S2 reference and keep one alternative and one
+trial map at a time. Retain the gains despite the extra cost.
+
+Independently replayed all 20 ILBM exports from the timing run using
+check_amiga_export_replay.py. Bitplanes and CMAP reconstructed the
+saved CLI pixels exactly for both builds, including black and white
+at one plane and all 64 AGA entries available at six planes. Rechecked
+all 74 source crops against the fixture or original image and all
+148 saved native previews against the CSV detail measurements.
+
+### Makena and verification
+
+- Verified the cached source SHA-1 and pixel equality with a 320×213
+  Lanczos resize. Timed just the four affected Floyd–Steinberg PNG
+  commands with the timer from tools/shootout/run.sh, including Best
+  because plain is eligible there. No duplicate IFF encodes. Used the
+  same psnr.py and external SSIMULACRA2 on those previews alone.
+  [Updated shootout](shootout.csv) and the root README. Lores 32 rose
+  58.67 → 59.61 (23.18 → 23.22 dB), Best tied at 60.56. AGA 256
+  rose 87.32 → 87.35 (29.19 → 29.31 dB), Best 87.54 → 87.59
+  (29.10 → 29.17 dB). Checked all 35 rows in descending S2 order,
+  13 CSV matches, 22 unchanged external rows and both comparisons in
+  the text. Session timings vary, especially under parallel load.
+- The final Release CLI and API indexed_refine objects matched the
+  benchmark object byte for byte. The executable code, literal strings
+  and constant sections of the benchmark and final CLI matched too.
+  The 14 analytical tests passed, including a partial patch boundary.
+- On the final binaries replayed digit ILBMs for Lores one plane
+  Atkinson, two planes Sierra Lite, Hires four planes and Lores AGA
+  six planes. All pixels matched both the saved CLI result and API.
+  Also replayed a 96×59 crop including the last partial row of patches
+  on Lores four and AGA six planes. Verified Atkinson with strength
+  0.67, clamp 0.055, register 9 locked to #cc1144 and pinned at
+  (4,17) against API colors and pixels.
+- On the same partial crop compared OCS four-plane ILBM bytes with
+  the release for none, Bayer 4×4, opt-checker, zero strength, zero
+  clamp, reserved slots 14–15, a supplied palette and Sliced with one
+  change. All eight matched exactly.
+- All 62 focused CTests passed. These include the expanded
+  indexed-channel-detail check for 1–4 planes and the monochrome
+  ramp guard, AGA and GBA detail, EGA, VGA and Degas replays,
+  16 Amiga export replays including HAM6/8 and Sliced, and default
+  HAM6, EHB and DPF Strips replay. These are regression checks.
+- Verified the two local snapshots' manifests and recomputed asset
+  digests for 43a8bc15 and 8ae19460. Live loopback requests to ports
+  4173 and 4174 failed in the sandbox and the attempt to request
+  outside access was rejected. The current SIMD artifact occupies
+  3,643,576 bytes of the 3.60 MiB allowance. After handoff the wrapper
+  rebuilds and checks both WASM variants, verifies the manifest,
+  commits, pushes and refreshes the sites. Verify the refreshed URLs after
+  that release. No deployment.
+- All 135 survey.py cases passed using check_api_equiv in one Python
+  process and the 224×144 Asterix source on the final Release CLI
+  and API binaries. This is preview smoke coverage, including Sliced,
+  Strips, both HAM families, CPC Plus, SMS and the other non-Amiga
+  modes. No conclusion about their quality follows from parity.
+
+### Next experiments
+
+- Start with the four tied full-frame Lores eight-color cases. Log
+  how often strong-step loss, dark error or brightness vetoes the
+  whole frame. Test selecting patches with a one-pixel overlap in
+  the scoring window. Charge the actual transition to the existing
+  neighbor on each side. Compare against moving the patch origin
+  by two pixels, with special attention to the vertical runs on
+  one-plane grungy and returns on Atkinson space3.
+- On the 32-color ramps crop, consider an exchange that adds a
+  register for the missing transition before mixing two patterns
+  on that palette. Try splitting by signed luma error only for
+  pixels touching a strong edge with excess contrast. For AGA
+  128–256 ties, try a second fit of only registers whose assignments
+  changed. Keep the original index map available when ranking Best
+  candidates after channel fitting.
+- Rotate through SMS palette reassignment and CPC Plus as above.
+  For Sliced Lores Asterix and EHB space3, evaluate the weak
+  contrast-loss guard over the affected Copper register lifetime.
+  Replay the interval boundaries separately for Strips, and use
+  HAM6 and HAM8 as controls.

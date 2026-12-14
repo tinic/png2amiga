@@ -55,6 +55,8 @@ struct DetailError {
     float edge_mae{};
     std::int64_t dark{};
     std::int64_t blocks{};
+    std::int64_t steps{};
+    float edge_loss{};
 
     bool preserves(const DetailError& baseline) const {
         return edge_mae <= baseline.edge_mae && dark <= baseline.dark && blocks <= baseline.blocks;

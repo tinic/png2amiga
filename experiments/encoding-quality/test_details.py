@@ -90,6 +90,16 @@ class DetailTests(unittest.TestCase):
         self.assertEqual(m["adjacent_mae"], 4)
         self.assertEqual(m["edge_return"], 0)
 
+    def test_patch_boundaries(self):
+        ref = gray([[0, 1, 2, 3, 4]] * 5)
+        out = ref.copy()
+        out[:, 4] += 3
+        out[4] += 7
+        out[1, 1] = 255  # Interior step, away from both seams.
+        self.assertEqual(metrics(ref, out)["seam_mae"], 5)
+        self.assertEqual(metrics(ref[:4], out[:4])["seam_mae"], 3)
+        self.assertIsNone(metrics(ref[:4, :4], out[:4, :4])["seam_mae"])
+
     def test_equal_channel_sums_different_luma(self):
         ref = np.array([[[100, 0, 0], [0, 100, 0]]], dtype=np.uint8)
         self.assertEqual(metrics(ref, ref)["edge_mae"], 0)
