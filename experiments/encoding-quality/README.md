@@ -2996,3 +2996,246 @@ than on crops, while monochrome went the other way.
   checks over a register's lifetime, counting the first row after
   each change. Replay Strips at interval boundaries and use HAM6
   and HAM8 as controls.
+
+## 2026-12-14 · Two programmable inks on CPC Plus
+
+Start from a5218734 (encoder ba38478d). The last wrapper finished
+its web build and verified the push. Reuse the earlier 320-wide
+HAM6 Strips results with Atkinson and default swaps, 360bb4af to
+abe87528. Full-frame S2 rose from 79.25 to 79.67 on fantasy.jpg
+and 66.99 to 67.22 on photo.jpg.
+
+### Scope and baseline
+
+Inspection of cpc.cpp and the shared API shows that Plus Mode 2
+gets two programmable RGB444 inks. The initial quantizer, joint
+spatial fit and pair search all run before packing the 16 KiB
+screen. The classic four-ink shortlist never runs here. The
+two-color Amiga picker assumes black and white, so test a threshold
+halfway between the two fitted lumas, including reversed ink order.
+
+Use 640×200 opaque RGB sources without scaling. Center crop the
+examples, repeat space3 and ramps twice horizontally, and tile
+detail_fixture.py from the top left, clipping to screen size.
+Measure the first complete 224×144 pattern separately. With
+Floyd–Steinberg the old pattern had 59.07 byte levels of mean
+step error on small digits and 68.81 on the checker. All 4,449
+near-black digit transitions of at least four levels were flat.
+
+### Experiments on the first eight screens
+
+Use Floyd–Steinberg at the CLI default on digits, Asterix, grungy,
+space3, ramps, fantasy, chuck29 and logo. All changes below are
+against a5218734, starting at −58.803 mean S2.
+
+- Swap adjacent dots within an 8×8 cell when the two pens are in
+  the wrong order by luma or by projection onto the difference
+  between their sRGB colors. Sweep both phases in each direction.
+  Try whole-frame midpoint diffusion and RGB-aware patches with
+  luma gains 0.85 and 1, and edge damping 0 and 64. Then step
+  individual channels by one register level with fixed indices.
+  Require S2 improvement, the existing detail limits, nonincreasing
+  all-step and return errors, and at most 0.1 more contrast loss.
+  Eight wins, mean +2.963. The swaps alone bought just 0.13 on
+  digits and 0.09 on Asterix. On digits the final step error fell
+  on letters and lines but excess on strong steps rose by 2.80,
+  and on fantasy it rose by 4.08. On space3 mean absolute RGB
+  error rose by 1.52 and on logo by 1.79. Reject this combination.
+- Drop the swaps, also try edge damping 512 and guard excess as
+  well as loss. Cap absolute RGB error at the original throughout.
+  Mean +0.629, five wins and three ties. Both excess and loss
+  fell on all five wins. Asterix improved just 0.28, entirely
+  from the ink fit. The earlier patch gains disappeared.
+- Keep both contrast guards. Compare the midpoint and a second
+  pattern carrying full chroma, with squared OKLab lightness
+  distance weighted by three. Guard absolute RGB error at the
+  start of the channel fit, allowing the local RGB comparisons
+  to guide dot placement. Eight wins, mean +2.224. On Asterix
+  the color trials made the first six improvements before
+  midpoint patches added another 4.52. Mean loss and excess
+  across eight screens fell by 2.81 and 1.49 respectively.
+  Retain this combination for the independent comparisons.
+
+### Retained search
+
+Run only for automatic CPC Plus Mode 2 with positive strength and
+clamp and one of Floyd–Steinberg, Atkinson, Sierra Lite, Stucki or
+Jarvis. The original encoding remains eligible. Skip indistinguishable
+inks, and skip the luma-only test when both inks have equal luma.
+Keep the original pen numbering. Both decision rules use the same
+prepared source, serpentine setting, kernel, strength and receiving
+clamp. Compare whole frames and 2×2, 4×4 and 8×8 patches. Patches
+must improve the existing RGB and step cost without increasing
+absolute mean luma error. Each accepted frame must beat the current
+S2 by more than 0.001.
+
+Hold the starting limits on strong-edge, dark-pair, all-step, 8×8
+brightness and return errors through the last ink adjustment. Limit
+each increase in mean contrast loss and excess to 0.1 byte. Finally,
+try each legal ±1 change to a channel of each ink in blue, green,
+red order. Keep the pattern fixed and avoid merging the two inks.
+Share the absolute sRGB check with classic Mode 1. On Plus it applies
+to channel changes relative to the winning pattern before refitting.
+
+### Detail review
+
+On the first complete digit pattern, step error fell from 59.07
+to 53.24 on digits, 59.32 to 53.29 on horizontal lines, 63.93 to
+57.37 on vertical lines and 68.81 to 61.85 on the checker. Fewer
+stray dots in the midtones do not mean every stroke survived.
+The fraction of flat digit steps rose from 65.84% to 67.44% and
+the checker went from 61.66% to 66.10%. The dark band still
+collapses to a single ink. On ramps the dark-pair error fell
+from 13.30 to 10.14 while the strong transitions stayed unchanged.
+
+### Measured quality and export replay
+
+[20 no-scale comparisons](cpc-detail.csv) use the same lossless
+PNG per pair. The grb_le column lists the four bytes in file order.
+Independently decoded all 40 exported screens and palettes with
+check_sms_cpc_roundtrip.py, including the eight unused tails and
+the upper nibble of each palette word. Rescoring those PNGs with
+`--score-vs` against the input reproduced every CLI S2 at printed
+precision. Fifteen winners changed inks and five kept the old pair.
+The final development screens and palettes matched the third trial
+byte for byte. Saved sources and native decoded images locally in
+the ignored build/encoding-quality/a5218734-cpc directory.
+
+| Group | S2 wins | Mean ΔS2 |
+| --- | ---: | ---: |
+| Development, Floyd–Steinberg | 8/8 | +2.224 |
+| Other images, Floyd–Steinberg | 8/8 | +2.314 |
+| Four other diffusion kernels | 4/4 | +4.710 |
+| All native screens | 20/20 | +2.757 |
+
+The other kernels gained 2.96 on Atkinson digits, 11.53 on Sierra
+Lite Asterix, 4.25 on Stucki grungy and 0.10 on Jarvis space3.
+Across all 20 pairs, strong-edge MAE fell 57.275 → 53.414, loss
+29.661 → 27.263, excess 27.614 → 26.151 and return 13.581 → 11.809.
+Excess rose by 0.014 on grungy and 0.046 on maui. On grungy absolute
+error on the adjacent flat steps rose by 0.022 even though their
+mean return fell. All three increases used Floyd–Steinberg.
+Dark-pair error fell on nine screens and tied on the other nine
+with dark pairs, averaging 5.363 → 4.994. Grungy had no dark pairs.
+Every screen improved all-step, seam, 8×8 brightness and RGB error.
+
+Four default-size whole-image tests with Floyd–Steinberg also
+improved. CLI S2 on the web examples photo.jpg and fantasy.jpg
+went from −43.47 to −42.63 and −64.10 to −64.07. On the repository
+examples asterix.png and chuck29.png it went from −64.23 to −62.39
+and −59.79 to −57.92. Decoded these exports for local inspection.
+Only the no-scale group above has independent source-step metrics.
+
+Alternated the first executable on digits, Asterix, space3 and
+grungy. Mean child CPU including startup and screen and palette
+writes rose from 0.917 to 1.857 seconds. All eight repeated
+exports matched the measured bytes. Keep the cost for quality.
+
+### Stroke direction and remaining trade-offs
+
+Extended region_contrast in detail_fixture.py to distinguish flat,
+reversed and correctly oriented steps. These fractions use pairs
+with at least four luma levels of source contrast. The analytical
+tests include a known mixture and a fully inverted checker.
+
+| Floyd–Steinberg region | Correct direction before → after | Reversed before → after |
+| --- | ---: | ---: |
+| Digits | 28.59% → 28.83% | 5.56% → 3.73% |
+| Horizontal | 31.43% → 32.25% | 3.24% → 1.81% |
+| Vertical | 30.01% → 31.16% | 6.69% → 4.12% |
+| Checker | 35.56% → 31.61% | 2.79% → 2.28% |
+
+The checker loses some correct transitions even though errors
+and reversals fall. Atkinson also loses some correct steps on
+digits (27.81% → 27.59%) and checker (29.36% → 27.37%). Dark
+digit steps stay flat with both kernels. A dot of the bright
+ink changes luma by far more than twice the dark strokes' eight
+levels, so any such step costs more absolute error than a flat
+pair. In a future test, compare a repeated stroke's integrated
+contrast across copies as well as individual step error. Separate
+near-black text printed on a bright screen from low-key scenes
+where the two inks can both be dark.
+
+### Low-key screen
+
+Test that last distinction separately from the 20 comparisons.
+Tile just rows 96–143 of the same fixture to 640×200 from the
+top left with no resampling and default Floyd–Steinberg. Decode
+the screen and both GRB words, then rescore. Both builds chose
+black and #111111. S2 increased from 18.12 to 29.97. Every source
+pair is near-black and none meets the strong-edge threshold.
+All-step error fell 4.638 → 4.284 and 8×8 brightness error fell
+2.220 → 1.700. In the first 224×48 tile, correct digit transitions
+rose 13.04% → 19.83%, horizontal 30.69% → 45.98% and checker
+24.70% → 32.87%. Vertical lines still entirely disappear in the
+brighter half of the dark ramp. The new CPC regression test covers
+both the mixed and low-key cases.
+
+### Compatibility and scope
+
+- Six bypasses gave byte-identical screens and palettes on the
+  mixed target, using none, Bayer 4×4, opt-checker, Gilbert, zero
+  strength and zero clamp. Default exports also matched for classic
+  Modes 0–2 and Plus Modes 0–1. The 96×48 Lores ILBMs from that
+  source matched at OCS 1–5 and AGA 6–8 planes.
+- Seven CPC Plus comparisons matched the API screen and palette
+  bytes and every preview pixel after independent CLI export replay.
+  These used Floyd–Steinberg digits, Asterix and space3 plus all
+  four alternate kernels from the table. Atkinson Asterix with
+  strength 0.67 and clamp 0.055 also passed CLI/API pixel comparison.
+- The native Release build initially mixed old and new objects
+  during the trial. After reconfiguring and rebuilding, both
+  cpc.cpp and indexed_refine.cpp objects matched those measured
+  byte for byte for both executables. All eight Mach-O __TEXT
+  sections matched apart from the generated version string.
+  All 14 analytical tests passed. The new cpc-plus-two-ink-detail
+  test rejected the old encoder on its mixed-target stroke errors.
+- All 135 cases from survey.py on the 224×144 Asterix input
+  matched between the native CLI and API in check_api_equiv.py.
+  This covers preview parity across the inventory, including
+  both HAM families, Sliced, Strips and all six CPC modes.
+  It is separate from quality measurements and export replay.
+- All 85 focused CTests passed on the rebuilt targets, including
+  the new regression, CPC format and rejection tests, SMS, Game
+  Gear and CPC round trips, and regular indexed detail and score
+  checks. Amiga export replay included AGA 64–256, plain and
+  Sliced HAM6 and HAM8, Sliced DPF, and Strips on Lores 1–4,
+  HAM6, EHB and DPF.
+- Separately exercised reversed pen order in the two-ink helper
+  with the digit source, RGB444 #dbc then #212, Floyd–Steinberg
+  strength 0.76 and the default Settings clamp. It retained the
+  brighter first pen and improved S2 from −63.10 to −60.63.
+- Makena has no affected row. Reuse the existing measurements.
+  Verified all 35 rows in descending S2 order, 13 exact matches
+  against shootout.csv, 22 unchanged external rows and both prose
+  comparisons. The root README change describes CPC Plus only.
+- Verified both local snapshot manifests against their commits and
+  recomputed the asset hashes for a5218734 and 56ee1c33. Requests
+  to 127.0.0.1 on ports 4173 and 4174 failed in the sandbox and the
+  request for outside access was rejected. The wrapper owns both
+  WASM builds, smoke tests, manifest, push and site refresh after
+  this handoff. Recheck live URLs after the refresh.
+
+### Follow-up inspection and ideas
+
+- Thomson TO8 640×2 is another two-ink target with the same native
+  dimensions. Inspection of thomson.cpp and thomson_palette_refine.hpp
+  found a joint and pair fit after median cut. The result cache is
+  keyed by palette alone. A new pattern with the same colors would
+  return the old screen. Try midpoint and chroma patches after that
+  cache, repack page B then A for each group of sixteen pixels,
+  and verify both 8,000-byte pages. Move by one entry in the TO8
+  intensity table for channel trials. Do not assume evenly spaced
+  RGB444. Compare the two fixtures and include a pair of nearly
+  equal lumas with opposite chroma. This is code inspection only.
+- Return to regular indexed AGA and try a signed-stroke check for
+  channel fitting just the changed assignments. For the remaining
+  32-color ramps overshoot try splitting an ink by residual sign
+  and charge neighboring 2×2 mean color error when freeing its slot.
+  Keep the existing AGA and OCS Makena rows unless their paths change.
+- For the remaining Sliced Lores and EHB edge regressions, measure
+  the first step across register changes separately from continuing
+  uses, then test the return limit over the affected pixels. Also
+  check Strips interval boundaries in exported bytes, with both
+  HAM modes as Sliced controls. For Game Gear redither each cell
+  under both banks before merging and check the 360-cell case.

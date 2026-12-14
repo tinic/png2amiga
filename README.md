@@ -577,6 +577,14 @@ Mode 1 compares 16 more four-ink palettes at 320×200 after ranking
 them at 80×50. A palette must improve SSIMULACRA2 without increasing
 strong-edge, shadow contrast, 8×8 brightness or mean absolute RGB error.
 
+CPC Plus Mode 2 uses the same five diffusion methods to try two ways
+of choosing between the fitted inks. One compares brightness with the
+midpoint between the inks. The other also accounts for color. The
+encoder compares small patches of the resulting patterns and adjusts
+individual RGB444 channels with the dots held in place. It keeps a
+change only if the full screen scores higher and passes checks for
+edge contrast, ringing, shadow detail and local brightness.
+
 SMS / GG + CPC: `--depth` / `--chipset` are no-ops; reserve / lock /
 external-palette flags and `.iff` / viewer outputs are rejected.
 

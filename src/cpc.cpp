@@ -319,6 +319,7 @@ Result<EncodeResult> encode(const Image& image,
         palette_pairs::joint_refit(image, inks, dres, {}, grid, false, encode, true);
         palette_pairs::refine_with(image, inks, dres, {}, grid, encode, true);
     }
+    if (plus && K == 2) palette_pairs::refine_two_inks(image, inks, dres, settings);
     if (!alternatives.empty()) {
         // Compare at native resolution against the fully refitted winner.
         // Keep its detail limits fixed across the whole shortlist.
@@ -329,24 +330,12 @@ Result<EncodeResult> encode(const Image& image,
         // A different choice of four inks can improve every luma metric
         // while introducing a strong color cast. Compare absolute sRGB
         // error too, using the same prepared pixels as the diffuser.
-        auto color_error = [&](const std::vector<Color3f>& pal, const dither::DitherResult& frame) {
-            std::array<Color3f, 4> srgb;
-            for (std::size_t k = 0; k < srgb.size(); ++k)
-                srgb[k] = color_space::linear_to_srgb(pal[k]);
-            double sum = 0;
-            for (std::size_t i = 0; i < frame.indices.size(); ++i) {
-                const auto delta = prepared.image_s[i] - srgb[frame.indices[i]];
-                sum += static_cast<double>(std::abs(delta.r) + std::abs(delta.g) +
-                                           std::abs(delta.b));
-            }
-            return sum;
-        };
-        const double color_limit = color_error(inks, dres);
+        const double color_limit = palette_pairs::color_error(prepared, inks, dres);
         const auto limit = palette_pairs::detail_error(prepared, inks, dres);
         float best = palette_pairs::score_indexed(ref, inks, dres.indices);
         for (auto& pal : alternatives) {
             auto trial = dither::apply(image, pal, settings, &prepared);
-            if (color_error(pal, trial) > color_limit) continue;
+            if (palette_pairs::color_error(prepared, pal, trial) > color_limit) continue;
             if (!palette_pairs::detail_error(prepared, pal, trial).preserves(limit)) continue;
             const auto score = palette_pairs::score_indexed(ref, pal, trial.indices);
             if (score > best + 0.001f) {

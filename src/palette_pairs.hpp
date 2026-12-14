@@ -66,6 +66,10 @@ DetailError detail_error(const dither::PrecomputedImage& image,
                          const std::vector<Color3f>& palette,
                          const dither::DitherResult& frame);
 
+double color_error(const dither::PrecomputedImage& image,
+                   const std::vector<Color3f>& palette,
+                   const dither::DitherResult& frame);
+
 inline bool regular_diffusion(const dither::Settings& settings) {
     using M = dither::Method;
     const auto method = settings.method;
@@ -75,6 +79,12 @@ inline bool regular_diffusion(const dither::Settings& settings) {
 }
 
 enum class RegularSearch { indexed, ehb, guarded, fixed_pattern };
+
+// CPC Plus Mode 2 has two independently programmable RGB444 inks.
+void refine_two_inks(const Image& source,
+                     std::vector<Color3f>& colors,
+                     dither::DitherResult& output,
+                     const dither::Settings& settings);
 
 // Plain programmable modes. Preserve the encode unless a palette
 // exchange or alternate error transport improves the decoded frame.

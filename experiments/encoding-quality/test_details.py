@@ -45,7 +45,10 @@ class DetailTests(unittest.TestCase):
         self.assertEqual(r["dark_horizontal"]["pairs"], 896)
         self.assertEqual(r["dark_horizontal"]["decoded"], 2)
         self.assertEqual(r["dark_horizontal"]["flat_fraction"], 0.25)
+        self.assertEqual(r["dark_horizontal"]["reversed_fraction"], 0.25)
+        self.assertEqual(r["dark_horizontal"]["correct_fraction"], 0.5)
         self.assertEqual(r["dark_checker"]["flat_fraction"], 0)
+        self.assertEqual(r["dark_checker"]["correct_fraction"], 1)
         self.assertEqual(r["dark_checker"]["source"], r["dark_checker"]["decoded"])
 
     def test_four_level_stroke_threshold(self):
@@ -53,6 +56,8 @@ class DetailTests(unittest.TestCase):
         # steps of zero, four and eight. Inverting keeps every sign negative.
         r = region_contrast(255 - fixture())["dark_checker"]
         self.assertEqual(r["pairs"], 1664)
+        self.assertEqual(r["reversed_fraction"], 1)
+        self.assertEqual(r["correct_fraction"], 0)
         self.assertEqual(r["decoded"], -r["source"])
 
     def test_contrast_loss_and_excess(self):

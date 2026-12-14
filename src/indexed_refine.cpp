@@ -286,6 +286,8 @@ struct Decision {
     float mono_detail = 0;
     float mono_phase = 0;
     bool damp_shadows = false;
+    float midpoint = 0.5f;
+    bool bright_first = false;
 };
 
 // Approximate XYB brightness with one cube root of the mean L/M
@@ -379,7 +381,7 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
                     const float phase = ((x + y) & 1) ? pick.mono_phase : -pick.mono_phase;
                     level += std::clamp((detail + phase) * d.strength, -ec, ec);
                 }
-                which = level >= 0.5f ? 1 : 0;
+                which = (level >= pick.midpoint) != pick.bright_first ? 1 : 0;
             }
             r.indices[i] = static_cast<std::uint8_t>(which);
             r.total_error += fma_dist_sq(lab, labs[which]);
@@ -570,6 +572,106 @@ DetailError detail_error(const dither::PrecomputedImage& image,
         error.edge_loss = static_cast<float>(loss) / scale;
     }
     return error;
+}
+
+double color_error(const dither::PrecomputedImage& image,
+                   const std::vector<Color3f>& palette,
+                   const dither::DitherResult& frame) {
+    std::vector<Color3f> rgb(palette.size());
+    for (std::size_t k = 0; k < rgb.size(); ++k)
+        rgb[k] = linear_to_srgb(palette[k]);
+    double total = 0;
+    for (std::size_t i = 0; i < frame.indices.size(); ++i) {
+        const auto delta = image.image_s[i] - rgb[frame.indices[i]];
+        total += static_cast<double>(std::abs(delta.r) + std::abs(delta.g) + std::abs(delta.b));
+    }
+    return total;
+}
+
+void refine_two_inks(const Image& source,
+                     std::vector<Color3f>& colors,
+                     dither::DitherResult& output,
+                     const dither::Settings& settings) {
+    if (colors.size() != 2 || !regular_diffusion(settings) ||
+        output.indices.size() != source.pixels().size() || colors[0] == colors[1])
+        return;
+
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), source.width(), source.height());
+    const float start = score_indexed(ref, colors, output.indices);
+    if (!(start < 100)) return;
+    float best = start;
+    dither::PrecomputedImage image;
+    image.build(source);
+
+    // Hold the original fit fixed as the reference for every trial. A
+    // smaller absolute error can mask more overshoot or flatter strokes.
+    const auto limit = detail_error(image, colors, output);
+    const auto returns = edge_returns(image, colors, output);
+    auto accept = [&](const std::vector<Color3f>& pal, const dither::DitherResult& frame) {
+        const auto error = detail_error(image, pal, frame);
+        if (!error.preserves(limit) || error.steps > limit.steps ||
+            error.edge_loss > limit.edge_loss + 0.1f ||
+            error.edge_mae - error.edge_loss > limit.edge_mae - limit.edge_loss + 0.1f ||
+            edge_returns(image, pal, frame) > returns)
+            return false;
+        const float score = score_indexed(ref, pal, frame.indices);
+        if (!(score > best + 0.001f)) return false;
+        best = score;
+        return true;
+    };
+
+    // Diffuse at the actual ink midpoint in sRGB. The brighter ink
+    // need not be pen 1. Keep the original pen numbering for packing.
+    const float a = luma_of(linear_to_srgb(colors[0]));
+    const float b = luma_of(linear_to_srgb(colors[1]));
+    for (float gain : {0.85f, 1.f}) {
+        for (bool mono : {true, false}) {
+            if (mono && a == b) continue;
+            for (float edge : {0.f, 64.f, 512.f}) {
+                Decision pick{.lightness = 3,
+                              .luma_edge = edge,
+                              .midpoint = (a + b) * 0.5f,
+                              .bright_first = a > b};
+                auto other = diffuse(
+                    image, colors, settings, 0, mono ? 0.f : 1.f, false, gain, mono, pick);
+                if (accept(colors, other)) {
+                    output = std::move(other);
+                    continue;
+                }
+                for (std::size_t side : {2u, 4u, 8u}) {
+                    auto trial = output;
+                    if (select_patches<true>(image, colors, trial, other, side, true) &&
+                        accept(colors, trial))
+                        output = std::move(trial);
+                }
+            }
+        }
+    }
+
+    // Adjust one RGB444 channel at a time with the winning dots held
+    // fixed. Do not let a hue shift buy a higher structural score.
+    const auto color_limit = color_error(image, colors, output);
+    for (std::size_t k = 0; k < 2; ++k) {
+        for (int step : {1, 16, 256}) {
+            const auto code = palette::linear_to_ocs(colors[k]);
+            for (int sign : {-1, 1}) {
+                const int channel = ((code / step) & 15) + sign;
+                if (channel < 0 || channel > 15) continue;
+                auto pal = colors;
+                pal[k] = palette::ocs_to_linear(static_cast<std::uint16_t>(code + sign * step));
+                if (pal[0] != pal[1] && color_error(image, pal, output) <= color_limit &&
+                    accept(pal, output))
+                    colors = std::move(pal);
+            }
+        }
+    }
+    if (best > start) {
+        output.total_error = 0;
+        for (std::size_t i = 0; i < output.indices.size(); ++i)
+            output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
+                                                                      colors[output.indices[i]]);
+    }
 }
 
 void refine_regular(const Image& source,

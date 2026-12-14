@@ -3077,6 +3077,10 @@ sys.exit(0 if ok else 1)")
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_channels.py
             $<TARGET_FILE:png2amiga>)
+    add_test(NAME cpc-plus-two-ink-detail
+        COMMAND ${PNG2AMIGA_PYTHON} -B
+            ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_cpc.py
+            $<TARGET_FILE:png2amiga> $<TARGET_FILE:api_pipeline_smoke>)
     add_test(NAME indexed-refill-detail
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_refill.py

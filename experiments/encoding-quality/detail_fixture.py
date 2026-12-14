@@ -73,7 +73,7 @@ def region_errors(decoded):
 
 
 def region_contrast(decoded):
-    """Measure contrast and missing steps on strokes of at least four levels."""
+    """Measure contrast, flat pairs and polarity on strokes of at least four levels."""
     result = {}
     for name, ref, out in region_steps(decoded):
         # Include half-contrast steps in the eight-level dark pattern.
@@ -82,14 +82,16 @@ def region_contrast(decoded):
         result[name] = dict(pairs=int(directed.size),
                             source=round(float(np.abs(ref[keep]).mean()) / 10000, 5),
                             decoded=round(float(directed.mean()) / 10000, 5),
-                            flat_fraction=round(float(np.mean(directed == 0)), 5))
+                            flat_fraction=round(float(np.mean(directed == 0)), 5),
+                            reversed_fraction=round(float(np.mean(directed < 0)), 5),
+                            correct_fraction=round(float(np.mean(directed > 0)), 5))
     return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--save", type=Path, help="Write the lossless source PNG")
-    parser.add_argument("--contrast", action="store_true", help="Report stroke contrast and flat pairs")
+    parser.add_argument("--contrast", action="store_true", help="Report contrast and stroke polarity")
     parser.add_argument("crops", type=Path, nargs="*", help="Native decoded PNGs to measure")
     args = parser.parse_args()
     if not args.save and not args.crops:
