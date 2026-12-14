@@ -8,7 +8,7 @@ import tempfile
 from PIL import Image
 
 
-def replay(stem, dpf, ham=False, ehb=False, monochrome=False):
+def replay(stem, dpf, ham=False, ehb=False, monochrome=False, aga_depth=None):
     data = stem.with_suffix('.iff').read_bytes()
     chunks = {}
     pos = 12
@@ -28,6 +28,9 @@ def replay(stem, dpf, ham=False, ehb=False, monochrome=False):
         assert int.from_bytes(chunks[b'CAMG'], 'big') & 0x800
         if depth == 6:
             assert all(c % 17 == 0 for rgb in palette for c in rgb)
+    if aga_depth:
+        assert depth == aga_depth and len(palette) == 1 << depth
+        assert not (int.from_bytes(chunks[b'CAMG'], 'big') & 0x80)
     if monochrome:
         assert depth == 1 and palette == [(0, 0, 0), (255, 255, 255)]
     if ehb:
@@ -110,17 +113,20 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', required=True)
     parser.add_argument('--in', dest='source', required=True)
-    parser.add_argument('--case', choices=('aga', 'ocs', 'ehb', 'lores', 'hires', 'mono',
+    parser.add_argument('--case', choices=('aga', 'aga64', 'aga256', 'ocs', 'ehb', 'lores', 'hires', 'mono',
                                            'dpf', 'dpf-sliced', 'ham6', 'ham6-best',
                                            'ham6-sliced', 'ham8', 'ham8-sliced'), required=True)
     args = parser.parse_args()
     dpf = args.case.startswith('dpf')
     ham = args.case.startswith('ham')
     flags = ['--mode', 'lores', '--width', '320', '--height', '16']
-    plain = args.case in ('ehb', 'lores', 'hires', 'mono')
+    aga_depth = {'aga64': 6, 'aga256': 8}.get(args.case)
+    plain = args.case in ('ehb', 'lores', 'hires', 'mono') or aga_depth is not None
     if plain:
-        mode = 'lores' if args.case == 'mono' else args.case
+        mode = 'lores' if args.case == 'mono' or aga_depth else args.case
         flags = ['--mode', mode, '--width', '160', '--height', '96']
+        if aga_depth:
+            flags += ['--chipset', 'aga', '--depth', str(aga_depth)]
         if args.case == 'mono':
             flags += ['--depth', '1']
         if args.case == 'lores':
@@ -144,7 +150,7 @@ def main():
         for suffix in ('.iff', '.png'):
             subprocess.run([args.cli, *flags, args.source, str(stem.with_suffix(suffix))],
                            check=True, capture_output=True)
-        precision = replay(stem, dpf, ham, args.case == 'ehb', args.case == 'mono')
+        precision = replay(stem, dpf, ham, args.case == 'ehb', args.case == 'mono', aga_depth)
         if ham and args.case.endswith('-sliced'):
             assert precision == (2 if args.case.startswith('ham8') else 1)
         if plain:

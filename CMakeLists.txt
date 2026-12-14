@@ -3001,6 +3001,25 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/lovers.jpg --out out.iff --score-min 62.0
             -- --mode ehb)
+    # The AGA cases exercise all three large palettes, including the
+    # boundary where 64 indexed colors must stay distinct from OCS EHB.
+    set(_light_depths 6 7 8)
+    set(_light_inputs maui.jpg fantasy.png fantasy.png)
+    set(_light_scores 72.0 81.5 86.1)
+    foreach(_depth _input _floor IN ZIP_LISTS _light_depths _light_inputs _light_scores)
+        add_test(NAME "output-score-lightness-aga-d${_depth}"
+            COMMAND ${_score_chk}
+                --in ${CMAKE_SOURCE_DIR}/examples/${_input} --out out.png --score-min ${_floor}
+                -- --mode lores --chipset aga --depth ${_depth})
+    endforeach()
+    add_test(NAME "output-score-lightness-hires"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/shooter.png --out out.iff --score-min 38.0
+            -- --mode hires --depth 4)
+    add_test(NAME "output-score-lightness-ehb"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/fantasy.png --out out.iff --score-min 65.0
+            -- --mode ehb)
     # This dark scene benefits from the softened diffusion target.
     add_test(NAME "output-score-ham6-dark"
         COMMAND ${_score_chk}
@@ -3204,7 +3223,7 @@ sys.exit(0 if ok else 1)")
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_gba_replay.py
             --cli $<TARGET_FILE:png2amiga> --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png)
 
-    foreach(_case IN ITEMS "mono" "lores" "hires" "ehb" "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best"
+    foreach(_case IN ITEMS "mono" "lores" "hires" "ehb" "aga64" "aga256" "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best"
                            "ham6-sliced" "ham8" "ham8-sliced")
         add_test(NAME "amiga-export-replay-${_case}"
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_amiga_export_replay.py

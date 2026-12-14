@@ -549,3 +549,72 @@ The WebAssembly smoke test covers all four paths in both builds.
 The integrated Release build passed all 87 selected CTests, including
 the replay checks and Best score comparisons. The complete native
 survey matched on 135 of 135 CLI/API paths.
+
+## 2026-12-13 · Lightness, error feedback and palette fitting
+
+Start from ff5f539e. The previous pass varied how much error traveled
+to other pixels. This pass also varies how the receiving pixel uses
+that error to pick a register. Test extra weight on OKLab lightness
+and scale the incoming offset for the decision only. Propagate the
+residual from the original clamped target. This preserves the requested
+kernel and avoids accumulating the extra decision bias.
+
+The best new pixel pattern can imply a different optimum palette.
+Refit its unlocked registers together using the existing 5×5 spatial
+fit and the same decision rule that produced that pattern. Keep the
+previous frame if the result does not improve decoded SSIMULACRA2 by
+more than 0.001. The 64–256 color AGA path skips the small-palette
+register exchange. The 64-entry OCS EHB path still operates on 32
+hardware pairs. The new pass starts at eight colors and only runs for
+the five supported diffusion kernels with positive strength and clamp.
+
+### Experiments
+
+- Tested stronger and weaker lightness weighting, including a separate
+  sRGB luma term. The latter added little on AGA. Tried four variants
+  of weighted Lloyd clustering (uniform, smooth regions, dark colors,
+  edges) with one and four iterations. None beat the previous encoder
+  on the ten Hires 16-color or ten AGA 64-color samples. At 256 colors
+  the mean gain was just 0.002 on Lores.
+- In a 70-case development screen the spatial refit improved the
+  decision-only result on 34 cases. For example, 64-color AGA went
+  from +0.67 to +0.99 mean S2 over baseline and OCS EHB went from
+  +1.30 to +2.11. These are development measurements.
+- [80 held-out comparisons](lightness.csv) used eight different images
+  per configuration from the local test-suite buckets, selected by
+  taking every third filename starting with the second. There were
+  67 wins and 13 ties at CLI precision. Mean gain was 1.03 and median
+  gain 0.71 S2. AGA accounted for 30 wins and two ties, averaging
+  +0.96. Median wall time was 711 ms before and 961 ms after, with
+  concurrent local builds during part of the run.
+- [35 unscaled center crops](lightness-detail.csv) used the previous
+  seven examples and 224×144 geometry. Strong-edge luma error fell
+  on 25 crops, tied on nine and increased on one. In Hires the grungy
+  crop improved from 5.97 to 4.64. The 32-color ramps crop gained 0.06
+  S2 while edge error rose from 2.71 to 4.27. Its contrast loss fell
+  to zero but was replaced by excess contrast at the steps.
+
+### Makena shootout
+
+The cached target matched both the source SHA-1 and a fresh Lanczos
+resize pixel for pixel. [Updated png2amiga rows](shootout.csv) use the
+PNG-producing commands and timer in tools/shootout/run.sh. Score those
+previews with tools/shootout/scripts/psnr.py and its external SSIMULACRA2
+binary. Skip duplicate IFF encodes and reuse all 22 third-party rows.
+HAM6 and EHB Strips use the already built ff5f539e binary, as this patch
+does not change their paths. The other six rows use the updated Release
+encoder. The 256-color Best row gained 1.96 S2 but lost 1.99 dB PSNR
+against the previous README. These results describe a single image.
+
+### Next experiments
+
+- Estimate the local direction of an edge before picking a register.
+  Test a lower feedback gain normal to an edge beside a flat area and
+  preserve the along-edge gain. Check both contrast loss and overshoot
+  on ramps, antialiased lettering and 1-pixel lines.
+- Compare the top two decision rules after palette fitting when the gap
+  between them is small. Quantify the number of rank reversals and the
+  change in color error as well as S2.
+- Share the prepared source and reference across the two spatial fits.
+  Vectorize weighted nearest-color lookup for large palettes and check
+  ties against the scalar picker before adopting it.

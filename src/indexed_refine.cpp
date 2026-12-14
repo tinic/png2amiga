@@ -1,5 +1,6 @@
 #include "palette_pairs.hpp"
 #include <cstdint>
+#include <limits>
 
 namespace png2amiga::palette_pairs {
 namespace {
@@ -116,6 +117,13 @@ bool exchange(std::vector<Sample>& points,
     return true;
 }
 
+// The decision controls change which register wins, independently of
+// the amount of residual sent to neighboring pixels.
+struct Decision {
+    float lightness = 1;
+    float feedback = 1;
+};
+
 // Give the luma and chroma components of the sRGB residual separate
 // gains. Attenuate a kernel tap across a source edge to avoid leaking
 // error into a different region. Do not renormalize the other taps as kernels
@@ -127,10 +135,11 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
                              float chroma,
                              bool reverse,
                              float luma = 1,
-                             bool use_luma = false) {
+                             bool use_luma = false,
+                             Decision pick = {}) {
     const auto w = image.width, h = image.height;
-    std::array<OKLab, 64> labs;
-    std::array<Color3f, 64> rgb;
+    std::array<OKLab, 256> labs;
+    std::array<Color3f, 256> rgb;
     for (std::size_t i = 0; i < colors.size(); ++i) {
         labs[i] = linear_to_oklab(colors[i]);
         rgb[i] = linear_to_srgb(colors[i]);
@@ -152,12 +161,18 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
                                            std::clamp(e.g, -ec, ec),
                                            std::clamp(e.b, -ec, ec)};
             e = {};
-            auto lab = color_space::srgb_to_oklab_simd(target);
-            float best = 10;
+            // The picker can anticipate or damp the incoming error. Diffuse
+            // from the unmodified target below so this adjustment does not
+            // accumulate or change the requested kernel strength.
+            auto decision = pick.feedback == 1 ? target
+                                               : src[i] + (target - src[i]) * pick.feedback;
+            auto lab = color_space::srgb_to_oklab_simd(decision);
             std::size_t which = 0;
             if (!use_luma) {
+                float best = 100;
                 for (std::size_t k = 0; k < colors.size(); ++k) {
-                    float v = fma_dist_sq(lab, labs[k]);
+                    float dl = lab.L - labs[k].L;
+                    float v = fma_dist_sq(lab, labs[k]) + (pick.lightness - 1) * dl * dl;
                     if (v < best) {
                         best = v;
                         which = k;
@@ -165,10 +180,9 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
                 }
             } else {
                 which = luma_of(target) >= 0.5f ? 1 : 0;
-                best = fma_dist_sq(lab, labs[which]);
             }
             r.indices[i] = static_cast<std::uint8_t>(which);
-            r.total_error += best;
+            r.total_error += fma_dist_sq(lab, labs[which]);
             auto delta = (target - rgb[which]) * d.strength;
             float l = luma_of(delta);
             delta = delta * chroma + Color3f{l, l, l} * (luma - chroma);
@@ -196,13 +210,14 @@ void refine_regular(const Image& source,
                     const Grid& grid,
                     bool ehb) {
     if (source.width() < 8 || source.height() < 8 || colors.size() < 2 ||
-        (ehb ? colors.size() != 64 : colors.size() > 32) ||
+        (ehb ? colors.size() != 64 : colors.size() > 256) ||
         output.indices.size() != source.pixels().size())
         return;
     using M = dither::Method;
     const auto method = settings.method;
     const bool no_diffusion = method == M::none;
-    if (no_diffusion && colors.size() == 2) return;
+    const bool large = !ehb && colors.size() > 32;
+    if (no_diffusion && (colors.size() == 2 || large)) return;
     if (!no_diffusion && (settings.strength <= 0 || settings.error_clamp <= 0 ||
                           (method != M::floyd_steinberg && method != M::atkinson &&
                            method != M::sierra_lite && method != M::stucki && method != M::jarvis)))
@@ -231,6 +246,73 @@ void refine_regular(const Image& source,
             test(colors, diffuse(precomputed, colors, settings, 0, 0, true, gain));
             test(colors, diffuse(precomputed, colors, settings, 0, 0, true, gain, true));
         }
+        return;
+    }
+
+    auto refine_decisions = [&] {
+        // Rank lightness-sensitive pickers on the same palette. Preserve
+        // the strongest trial even if the original frame still leads:
+        // changing the picker also changes the best palette for it.
+        struct Trial {
+            Decision pick;
+            bool reverse;
+        };
+        Trial winner{};
+        dither::DitherResult frame;
+        float top = -std::numeric_limits<float>::infinity();
+        auto encode = [&](const std::vector<Color3f>& palette, Trial t) {
+            return diffuse(precomputed,
+                           palette,
+                           settings,
+                           0,
+                           t.reverse ? 0.9f : 1.0f,
+                           t.reverse,
+                           t.reverse ? 1.15f : 1.0f,
+                           false,
+                           t.pick);
+        };
+        auto attempt = [&](float lightness, float feedback, bool reverse = false) {
+            Trial t{{lightness, feedback}, reverse};
+            auto r = encode(colors, t);
+            float value = score_indexed(ref, colors, r.indices);
+            if (value > top) {
+                top = value;
+                winner = t;
+                frame = std::move(r);
+            }
+        };
+        attempt(3, 1);
+        attempt(6, 1);
+        attempt(3, 1.3f);
+        attempt(3, 0.8f);
+        if (large) {
+            attempt(2, 1);
+            attempt(3, 1.1f);
+        } else {
+            attempt(3, 1.3f, true);
+            attempt(1, 1.3f);
+            attempt(1, 1.1f);
+            attempt(3, 1.1f, true);
+        }
+        if (frame.indices.empty()) return;
+        // Fit all unlocked colors to this trial's spatial mixture, then
+        // compare the re-encoded frame to the incumbent. joint_refit
+        // retains its input on ties and regenerates EHB pairs.
+        auto fitted = colors;
+        joint_refit(
+            source,
+            fitted,
+            frame,
+            locked,
+            grid,
+            ehb,
+            [&](const std::vector<Color3f>& p) { return encode(p, winner); },
+            /*concurrent=*/true);
+        test(fitted, std::move(frame));
+    };
+    if (large) {
+        // The residual-bin exchange below is for at most 32 registers.
+        refine_decisions();
         return;
     }
 
@@ -302,5 +384,6 @@ void refine_regular(const Image& source,
         }
         if (ehb) transport(3, 0.9f, false, 0.75f);
     }
+    if (n >= 8) refine_decisions();
 }
 }  // namespace png2amiga::palette_pairs

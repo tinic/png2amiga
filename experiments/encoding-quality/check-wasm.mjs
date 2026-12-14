@@ -26,10 +26,14 @@ for (const name of ['png2amiga', 'png2amiga-nosimd']) {
   // Exercise plain palettes separately from the copper paths above.
   for (const [file, options, floor] of [
     ['ramps.png', { mode: 'lores', depth: 1 }, -95],
+    ['maui.jpg', { mode: 'lores', chipset: 'aga', depth: 6 }, 72],
+    ['fantasy.png', { mode: 'lores', chipset: 'aga', depth: 7 }, 81.5],
+    ['fantasy.png', { mode: 'lores', chipset: 'aga', depth: 8 }, 86.1],
     ['maui.jpg', { mode: 'lores', depth: 2 }, -29],
     ['ramps.png', { mode: 'lores', depth: 4, dither: 'atkinson' }, 8],
     ['ramps.png', { mode: 'lores', depth: 5, dither: 'none' }, 16.5],
-    ['shooter.png', { mode: 'hires', depth: 4 }, 33],
+    ['shooter.png', { mode: 'hires', depth: 4 }, 38],
+    ['fantasy.png', { mode: 'ehb' }, 65],
     ['lovers.jpg', { mode: 'ehb' }, 62],
     ['photo.jpg', { mode: 'ehb' }, 59],
   ]) {
@@ -38,8 +42,13 @@ for (const name of ['png2amiga', 'png2amiga-nosimd']) {
     assert.equal(r.width, options.mode === 'hires' ? 640 : 320)
     assert.equal(r.rgba.length, r.width * r.height * 4)
     assert.ok(Number.isFinite(r.s2) && r.s2 >= floor, `${file} ${options.mode} S2 ${r.s2}`)
-    for (let i = 0; i < r.rgba.length; i++) {
-      if (i % 4 !== 3) assert.equal(r.rgba[i] % 17, 0)
+    if (options.chipset === 'aga') {
+      assert.equal(r.depth, options.depth)
+      assert.ok(r.rgba.some((v, i) => i % 4 !== 3 && v % 17 !== 0))
+    } else {
+      for (let i = 0; i < r.rgba.length; i++) {
+        if (i % 4 !== 3) assert.equal(r.rgba[i] % 17, 0)
+      }
     }
     console.log(name, file, options, r.s2)
   }

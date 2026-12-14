@@ -43,7 +43,9 @@ const BUDGETS = [
   // parallel sliced-planner trials bring the SIMD release build to 3.05 MB.
   // 3.50 MB up from 3.25 MB — the HAM-aware HAM6 strips planner with
   // resumable DP scoring brings the SIMD release build to 3.27 MB.
-  { match: /^png2amiga-.*\.wasm$/,  max:   3.5 * 1024 * 1024, label: 'wasm binary' },
+  // 3.60 MiB up from 3.50 MiB — lightness-aware diffusion and palette
+  // refitting for up to 256 colors bring the SIMD build to 3.51 MiB.
+  { match: /^png2amiga-.*\.wasm$/,  max:   3.6 * 1024 * 1024, label: 'wasm binary' },
   { match: /^wasm\.worker-.*\.js$/, max:  20 * 1024, label: 'worker'     },
   { match: /^crt-.*\.js$/,          max:  30 * 1024, label: 'crt module' },
   { match: /^index-.*\.css$/,       max: 500 * 1024, label: 'css'        },

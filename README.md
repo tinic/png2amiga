@@ -255,6 +255,22 @@ Run `./build/png2amiga --help` for the full flag reference.
 | `ham8` (+ lace/hires variants) | 320/640px | 8 | 16M | Hold-And-Modify (AGA) |
 | `ehb` / `ehb-lace` | 320px | 6 | 64 | Extra Half-Brite |
 
+### Automatic palette fitting and diffusion
+
+For plain Lores and Hires, including interlace, the encoder fits individual
+and paired colors to the prepared image. It tests changes on the hardware
+color grid and retains the previous frame unless the decoded result scores
+higher on SSIMULACRA2. One-bit output keeps black and white. OCS EHB
+treats each base color and its half-brite partner as one register.
+
+With Floyd–Steinberg, Atkinson, Sierra Lite, Stucki or Jarvis, the encoder
+also tries different ways of carrying brightness and color errors. From
+8 through 256 colors it tests how strongly lightness affects the choice of
+the next color, then refits the palette to the resulting pixel pattern.
+Locked colors stay fixed. The extra diffusion search skips fixed palettes,
+reserves, transparency, Sliced and Strips. When comparing regular modes
+in the browser, check both switches after selecting an example.
+
 ## Atari Modes
 
 | Mode | Resolution | Depth | Colors | Palette |
@@ -348,24 +364,7 @@ gamma LUT (`intens[16]`, a non-uniform ramp — NOT nibble replication).
 | `thomson-to8-320x4` | 320×200 | 4 prog. | 2-bitplane bitmap |
 | `thomson-to8-640x2` | 640×200 | 2 prog. | 1bpp bitmap |
 
-Plain lores, hires, and their interlaced variants automatically try both
-single-color and paired palette fitting at depths 2–8 (4–256 colors), keeping
-the best S2 result including the original. OCS supports up to 32 colors in
-lores or 16 in hires; larger palettes require AGA. The search
-models spatial color mixing, snaps proposed colors to the OCS or AGA color
-grid, and fully re-encodes with the selected dither method and strength.
-Each search runs two rounds with up to eight candidates per round, retaining
-only SSIMULACRA2 improvements. Palette locks remain fixed. This pass applies to the ordinary
-single-pass encoder; `--best` retains its existing palette search. Fixed
-palettes, reserved slots, transparency, sliced/striped palettes, DPF, and
-EHB retain their existing handling. No additional option is needed.
-
-Plain OCS EHB also refines its automatic palette, trying independent
-single-color and paired-color searches from the original encoding and keeping
-whichever has the highest S2 score. Every change updates both the base color
-and its hardware-derived half-bright partner. The selected dither and locks
-are preserved; `--best`, user palettes, reserves, transparency, and
-sliced/striped EHB retain their existing paths.
+## MSX Modes
 
 MSX modes are available in the CLI and in the **MSX1** / **MSX2** web selectors:
 
@@ -791,59 +790,43 @@ png2amiga --depth 5 --fade-to target.png source.png viewer.cpp
 
 ## How does it compare?
 
-Source: `examples/makena.jpg` resized to 320×213 (Lanczos),
-all encoders run with Floyd-Steinberg dither at their highest-quality
-setting. Metrics: PSNR (sRGB byte distance) and SSIMULACRA2
-(Cloudinary 2022 — perceptual, calibrated against human ratings;
-30=low, 50=fair, 70=high quality).
+All encoders used the same 320×213 Lanczos resize of
+[`examples/makena.jpg`](examples/makena.jpg) and Floyd–Steinberg
+dithering. The table is sorted by **SSIMULACRA2** (higher is better).
+PSNR measures per-channel sRGB byte error. The metrics can rank the same
+images differently.
 
-**Palette precision asymmetry** — read this before comparing PSNR
-columns. png2amiga's `lores d=5`, every `HAM6` row, and the
-ham_convert / abc lores-d5 / ocs32 / HAM6 / SHAM6 entries all
-operate on real Amiga OCS hardware: a **12-bit palette** (4 bits
-per channel, 4096 colors total). The general-purpose quantizers
-(pngquant, ImageMagick, Netpbm, ffmpeg, gifsicle, pngnq, didder)
-quantize into **24-bit sRGB** (8 bits per channel, 16M colors).
-That precision gap alone gives the 24-bit tools ~1 dB of "free"
-PSNR — they can land on the optimum-MSE centroid; the Amiga-mode
-encoders have to snap to the nearest 4-bit-per-channel grid point.
+The [13 png2amiga measurements](experiments/encoding-quality/shootout.csv)
+were refreshed on December 13, 2026. The other rows retain their earlier
+measurements on this input. Time covers one PNG preview encode for
+png2amiga. Treat cross-run timing differences as approximate.
 
-That's why some 32-color rows below show png2amiga's PSNR _behind_
-pngquant's by ~1 dB while still leading perceptually (52.02 vs
-51.14 SSIMULACRA2 — the 12-bit handicap costs PSNR but the 
-OKLab + ocs-bruteforce quantizer still wins the eyeball test). And it's
-why the 256-color tier is closer on PSNR: there both encoders
-work in 24-bit (png2amiga's `--chipset aga` gates lift the OCS
-snap).
+OCS registers have **12-bit precision** (4 bits per channel). AGA and
+the general-purpose tools use **24-bit precision**. The Amiga encoders
+reserve palette index 0 for black with `--lock-color0`, `black_bkd` or
+`-forcecolor 0 000`. General-purpose
+quantizers can use every slot freely. Sliced modes can change palette
+entries between rows and Strips can also change them within a row.
 
-png2amiga, ham_convert, and abc additionally reserve palette index 0
-for black via their respective lock flags (`--lock-color0` /
-`black_bkd` / `-forcecolor 0 000`). The general-purpose quantizers
-don't expose a "pin one slot, quantize the rest" knob, so they're
-free to spend the black-slot bit elsewhere — another small advantage
-that doesn't move the rankings.
-
-Row swatches group encodings by output color budget so PSNR/S2
-columns can be compared apples-to-apples:
-🟪 HAM6 (16-color base + per-pixel modify, ~4096 effective) ·
+🟪 HAM6 (16 base colors plus per-pixel channel changes) ·
 🟦 256 colors ·
-🟩 EHB (32 base + 32 hardware half-brite, 64 effective) ·
-🟧 32 colors.
+🟩 EHB (32 base colors plus 32 half-brite colors) ·
+🟧 32 colors
 
 |     | Encoder     | Mode                              | PSNR (dB) | SSIMULACRA2 | Time (s) |
 |:---:|-------------|-----------------------------------|----------:|------------:|---------:|
-| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 31.50     | **84.39**   |     1.68 |
-| 🟦 | png2amiga   | lores d=8 AGA                     | 31.82     | 83.99       |     0.96 |
+| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.51     | **86.35**   |     2.15 |
+| 🟦 | png2amiga   | lores d=8 AGA                     | 31.03     | 85.14       |     0.78 |
 | 🟦 | pngquant    | libimagequant 256 (`--speed 1`)   | 33.61     | 80.13       |     0.06 |
 | 🟦 | ffmpeg      | 256 (`palettegen`+FS)†            | 31.18     | 78.61       |     0.06 |
-| 🟪 | png2amiga   | HAM6 + sliced + strips            | 31.78     | 76.57       |    49.34 |
-| 🟪 | png2amiga   | HAM6 + sliced + best              | 30.99     | 76.13       |    17.64 |
-| 🟪 | png2amiga   | HAM6 + sliced                     | 30.53     | 75.59       |     0.24 |
+| 🟪 | png2amiga   | HAM6 + sliced + strips            | 32.06     | 76.89       |    48.09 |
+| 🟪 | png2amiga   | HAM6 + sliced + best              | 30.99     | 76.13       |    17.38 |
+| 🟪 | png2amiga   | HAM6 + sliced                     | 30.53     | 75.59       |     0.28 |
 | 🟪 | ham_convert | SHAM6 (`ham6_sliced`, `dither_fs`)| 31.81     | 74.82       |    20.18 |
-| 🟩 | png2amiga   | EHB + strips + best               | 30.25     | 73.85       |    21.59 |
-| 🟩 | png2amiga   | EHB + strips                      | 29.81     | 73.60       |     1.01 |
-| 🟪 | png2amiga   | HAM6 + best (no copper)           | 30.18     | 72.94       |    10.98 |
-| 🟪 | png2amiga   | HAM6 (no copper)                  | 30.23     | 72.77       |     0.18 |
+| 🟪 | png2amiga   | HAM6 + best (no copper)           | 30.50     | 74.36       |    11.43 |
+| 🟩 | png2amiga   | EHB + strips + best               | 30.24     | 73.99       |    21.80 |
+| 🟩 | png2amiga   | EHB + strips                      | 29.80     | 73.63       |     1.04 |
+| 🟪 | png2amiga   | HAM6 (no copper)                  | 30.55     | 72.86       |     0.56 |
 | 🟦 | Netpbm      | pnmquant 256 (`-floyd`)†          | 31.59     | 72.20       |     0.11 |
 | 🟪 | ham_convert | HAM6 q1 (fastest, `dither_fs`)    | 29.45     | 70.41       |     4.08 |
 | 🟪 | ham_convert | HAM6 q7 (max quality, `dither_fs`)| 30.04     | 70.05       |    38.30 |
@@ -852,11 +835,11 @@ columns can be compared apples-to-apples:
 | 🟦 | ImageMagick | 256 (`-dither FS`)†               | 30.69     | 66.85       |     0.05 |
 | 🟦 | pngnq       | 256 (NeuQuant + FS, `-s 1`)†      | 31.61     | 65.73       |     0.07 |
 | 🟪 | abc         | HAM6 (`-floyd`)                   | 28.31     | 63.24       |     1.96 |
-| 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |     9.23 |
+| 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |     9.85 |
+| 🟩 | png2amiga   | EHB (no copper)                   | 24.21     | 61.86       |     0.41 |
 | 🟪 | abc         | SHAM6 (`-floyd`)                  | 26.66     | 60.59       |     1.22 |
-| 🟧 | png2amiga   | lores d=5 + best                  | 22.61     | 60.08       |    11.67 |
-| 🟩 | png2amiga   | EHB (no copper)                   | 24.69     | 54.67       |     0.22 |
-| 🟧 | png2amiga   | lores d=5                         | 24.89     | 52.02       |     0.17 |
+| 🟧 | png2amiga   | lores d=5 + best                  | 22.61     | 60.08       |    12.19 |
+| 🟧 | png2amiga   | lores d=5                         | 23.33     | 57.53       |     0.32 |
 | 🟧 | pngquant    | libimagequant 32 (`--speed 1`)    | 26.08     | 51.14       |     0.48 |
 | 🟩 | ham_convert | EHB (`dither_fs`)                 | 25.82     | 49.68       |     6.06 |
 | 🟧 | ham_convert | ocs32 (`dither_fs`)               | 24.42     | 37.70       |     6.08 |
@@ -868,21 +851,11 @@ columns can be compared apples-to-apples:
 | 🟧 | ImageMagick | 32 (`-dither FS`)†                | 23.41     | 21.90       |     0.40 |
 | 🟧 | gifsicle    | 32 (`--dither floyd-steinberg`)†  | 20.84     | 15.70       |     0.18 |
 
-† None of the general-purpose quantizers (pngquant, ImageMagick,
-Netpbm, ffmpeg, gifsicle, pngnq, didder) expose a "force one slot,
-quantize the rest" flag — `-remap` / `-mapfile` / their equivalents
-accept either no constraints or a fully-fixed palette. Their palette
-is unconstrained on these runs, which is a small advantage on
-photographic input that doesn't move the rankings. At 256 colors
-libimagequant has the highest PSNR (33.61 dB) but lands ~4
-SSIMULACRA2 below png2amiga — typical MSE-vs-perceptual split when
-the quantizer runs in linear/sRGB rather than a perceptually uniform
-space. Notable per-tool observations: **gifsicle** at 256 has very
-high PSNR (32.94 dB, beating most of the Amiga-mode encoders) but
-sits 15 SSIMULACRA2 below png2amiga; **pngnq** (NeuQuant) lands well
-below its perceptual-aware competitors despite the slowest-quality
-setting; **didder**'s `mmcq:N` median-cut pairs a clean dither
-implementation with an unsophisticated quantizer.
+† These entries use unconstrained palettes. At 32 colors,
+plain png2amiga scores 57.53 SSIMULACRA2 and 23.33 dB PSNR,
+compared with 51.14 and 26.08 dB for pngquant. At 256 colors, png2amiga
+AGA Best scores 86.35 and 29.51 dB,
+compared with 80.13 and 33.61 dB for pngquant.
 
 (Tools not included: `pngnq-s9` — sources broken at all known
 mirrors; `exoquant` — Rust library, no CLI; `gurkandemir/Color-Quantizer`
