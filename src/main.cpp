@@ -10910,6 +10910,17 @@ int run_main(int argc, char* argv[]) {
             dither_result = dither::apply(*image, pal_span, dith);
         }
 
+        if (actual_depth == 1 && amiga::is_amiga(config->mode) &&
+            palette_pairs::plain_fit_mode(config->mode) && !config->copper && !config->scap &&
+            config->palette_file.empty() && pf2_locks.empty() && pf2_reserves.empty() &&
+            !has_transparency) {
+            palette_pairs::refine_regular(*image,
+                                          pal.colors,
+                                          dither_result,
+                                          dith,
+                                          std_locked,
+                                          palette_pairs::grid_for(chipset, config->mode));
+        }
         if (palette_pairs::plain_fit_mode(config->mode) && actual_depth >= 2 && actual_depth <= 8 &&
             !config->copper && !config->scap && config->palette_file.empty() &&
             reserve_count_std == 0 && !has_transparency) {
@@ -10931,6 +10942,13 @@ int run_main(int argc, char* argv[]) {
                                   dith,
                                   std_locked,
                                   palette_pairs::grid_for(chipset, config->mode));
+            if (amiga::is_amiga(config->mode))
+                palette_pairs::refine_regular(*image,
+                                              pal.colors,
+                                              dither_result,
+                                              dith,
+                                              std_locked,
+                                              palette_pairs::grid_for(chipset, config->mode));
             pal_span = std::span<const Color3f>(pal.colors);
         }
 

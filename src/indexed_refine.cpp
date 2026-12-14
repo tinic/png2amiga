@@ -1,0 +1,306 @@
+#include "palette_pairs.hpp"
+#include <cstdint>
+
+namespace png2amiga::palette_pairs {
+namespace {
+using color_space::OKLab;
+using color_space::linear_to_oklab;
+using color_space::fma_dist_sq;
+using color_space::linear_to_srgb;
+
+float luma_of(Color3f c) {
+    return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b;
+}
+
+struct Sample {
+    OKLab lab;
+    std::size_t bin;
+    std::size_t slot;
+    float best;
+    float second;
+};
+
+struct Bin {
+    float weight{};
+    OKLab sum{};
+};
+
+enum class Target { indexed, ehb_base, ehb_half };
+
+// A replacement adds a center and removes one, simultaneously. Find the
+// nearest two *registers* at each sample. For EHB either member of a
+// base/half-brite pair can win, but the pair leaves as one register.
+bool exchange(std::vector<Sample>& points,
+              std::vector<Color3f>& pal,
+              const std::vector<bool>& locked,
+              const Grid& grid,
+              Target target) {
+    const bool ehb = target != Target::indexed;
+    const auto n = ehb ? 32u : pal.size();
+    std::array<OKLab, 64> labs;
+    for (std::size_t i = 0; i < pal.size(); ++i)
+        labs[i] = linear_to_oklab(pal[i]);
+    std::vector<Bin> bins(4096);
+    for (auto& p : points) {
+        p.best = p.second = 10;
+        for (std::size_t i = 0; i < n; ++i) {
+            float loss = fma_dist_sq(labs[i], p.lab);
+            if (ehb) loss = std::min(loss, fma_dist_sq(labs[i + n], p.lab));
+            if (loss < p.best) {
+                p.second = p.best;
+                p.best = loss;
+                p.slot = i;
+            } else if (loss < p.second) {
+                p.second = loss;
+            }
+        }
+        auto& bin = bins[p.bin];
+        bin.weight += p.best;
+        bin.sum.L += p.lab.L * p.best;
+        bin.sum.a += p.lab.a * p.best;
+        bin.sum.b += p.lab.b * p.best;
+    }
+    // Propose a hardware color near the highest-error samples in each
+    // occupied OKLab bin. Only the twelve largest residual sums compete.
+    float best_gain = 0;
+    std::size_t replace = 0;
+    Color3f chosen{};
+    auto evaluate = [&](Color3f proposal) {
+        const auto lab = linear_to_oklab(proposal);
+        const auto half = ehb ? linear_to_oklab(palette::half_brite(proposal)) : OKLab{};
+        float gain = 0;
+        // gain counts all samples helped by adding the proposal. Removing a register
+        // only hurts its own samples and only up to the cheaper fallback
+        // (the runner-up or proposal). This scores every removal in one walk.
+        std::array<float, 32> cost{};
+        for (const auto& p : points) {
+            float dist = fma_dist_sq(lab, p.lab);
+            if (ehb) dist = std::min(dist, fma_dist_sq(half, p.lab));
+            gain += std::max(0.0f, p.best - dist);
+            cost[p.slot] += std::max(0.0f, std::min(p.second, dist) - p.best);
+        }
+        for (std::size_t i = 0; i < n; ++i) {
+            if (i < locked.size() && locked[i]) continue;
+            if (gain - cost[i] > best_gain) {
+                replace = i;
+                chosen = proposal;
+                best_gain = gain - cost[i];
+            }
+        }
+    };
+    for (int t = 0; t < 12; ++t) {
+        auto& bin = *std::max_element(bins.begin(), bins.end(), [](const Bin& a, const Bin& b) {
+            return a.weight < b.weight;
+        });
+        if (bin.weight <= 1e-8f) break;
+        const auto& s = bin.sum;
+        auto c = grid.snap(
+            color_space::oklab_to_linear({s.L / bin.weight, s.a / bin.weight, s.b / bin.weight})
+                .clamped());
+        bin.weight = 0;
+        if (target != Target::ehb_half) {
+            evaluate(c);
+        } else {
+            // Invert the OCS half-brite shift. A target with any nibble
+            // above seven is unreachable. Otherwise all eight choices
+            // of the lost low bits give the same dark color.
+            auto code = palette::linear_to_ocs(c);
+            if (code & 0x888) continue;
+            for (int bits : {0, 0x001, 0x010, 0x011, 0x100, 0x101, 0x110, 0x111})
+                evaluate(palette::ocs_to_linear(static_cast<std::uint16_t>(2 * code + bits)));
+        }
+    }
+    if (best_gain <= 0) return false;
+    pal[replace] = chosen;
+    if (ehb) pal[replace + n] = palette::half_brite(chosen);
+    return true;
+}
+
+// Give the luma and chroma components of the sRGB residual separate
+// gains. Attenuate a kernel tap across a source edge to avoid leaking
+// error into a different region. Do not renormalize the other taps as kernels
+// such as Atkinson intentionally distribute less than the entire residual.
+dither::DitherResult diffuse(const dither::PrecomputedImage& image,
+                             const std::vector<Color3f>& colors,
+                             const dither::Settings& d,
+                             float edge,
+                             float chroma,
+                             bool reverse,
+                             float luma = 1,
+                             bool use_luma = false) {
+    const auto w = image.width, h = image.height;
+    std::array<OKLab, 64> labs;
+    std::array<Color3f, 64> rgb;
+    for (std::size_t i = 0; i < colors.size(); ++i) {
+        labs[i] = linear_to_oklab(colors[i]);
+        rgb[i] = linear_to_srgb(colors[i]);
+    }
+    dither::DitherResult r;
+    r.indices.resize(w * h);
+    const auto kernel = dither::error_diffusion_kernel(d.method);
+    const auto& src = image.image_s;
+    // All supported kernels reach at most two rows ahead.
+    std::vector<Color3f> errors(w * 3);
+    for (std::size_t y = 0; y < h; ++y) {
+        bool backwards = d.serpentine && (((y & 1) != 0) != reverse);
+        for (std::size_t step = 0; step < w; ++step) {
+            auto x = backwards ? w - step - 1 : step;
+            auto i = y * w + x;
+            auto& e = errors[i % errors.size()];
+            float ec = d.error_clamp;
+            auto target = src[i] + Color3f{std::clamp(e.r, -ec, ec),
+                                           std::clamp(e.g, -ec, ec),
+                                           std::clamp(e.b, -ec, ec)};
+            e = {};
+            auto lab = color_space::srgb_to_oklab_simd(target);
+            float best = 10;
+            std::size_t which = 0;
+            if (!use_luma) {
+                for (std::size_t k = 0; k < colors.size(); ++k) {
+                    float v = fma_dist_sq(lab, labs[k]);
+                    if (v < best) {
+                        best = v;
+                        which = k;
+                    }
+                }
+            } else {
+                which = luma_of(target) >= 0.5f ? 1 : 0;
+                best = fma_dist_sq(lab, labs[which]);
+            }
+            r.indices[i] = static_cast<std::uint8_t>(which);
+            r.total_error += best;
+            auto delta = (target - rgb[which]) * d.strength;
+            float l = luma_of(delta);
+            delta = delta * chroma + Color3f{l, l, l} * (luma - chroma);
+            for (auto [dx, dy, weight] : kernel) {
+                auto nx = x + static_cast<std::size_t>(backwards ? -dx : dx);
+                auto ny = y + static_cast<std::size_t>(dy);
+                if (nx >= w || ny >= h) continue;
+                auto j = ny * w + nx;
+                auto diff = src[i] - src[j];
+                float gain = weight / (1 + edge * fma_dist_sq(diff.r, diff.g, diff.b));
+                auto& next = errors[j % errors.size()];
+                next = next + delta * gain;
+            }
+        }
+    }
+    return r;
+}
+}  // namespace
+
+void refine_regular(const Image& source,
+                    std::vector<Color3f>& colors,
+                    dither::DitherResult& output,
+                    const dither::Settings& settings,
+                    const std::vector<bool>& locked,
+                    const Grid& grid,
+                    bool ehb) {
+    if (source.width() < 8 || source.height() < 8 || colors.size() < 2 ||
+        (ehb ? colors.size() != 64 : colors.size() > 32) ||
+        output.indices.size() != source.pixels().size())
+        return;
+    using M = dither::Method;
+    const auto method = settings.method;
+    const bool no_diffusion = method == M::none;
+    if (no_diffusion && colors.size() == 2) return;
+    if (!no_diffusion && (settings.strength <= 0 || settings.error_clamp <= 0 ||
+                          (method != M::floyd_steinberg && method != M::atkinson &&
+                           method != M::sierra_lite && method != M::stucki && method != M::jarvis)))
+        return;
+
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), source.width(), source.height());
+    float best = score_indexed(ref, colors, output.indices);
+    if (!(best < 100)) return;
+    auto test = [&](const std::vector<Color3f>& pal, dither::DitherResult r) {
+        auto score = score_indexed(ref, pal, r.indices);
+        if (score > best + 0.001f) {
+            best = score;
+            if (&colors != &pal) colors = pal;
+            output = std::move(r);
+        }
+    };
+
+    dither::PrecomputedImage precomputed;
+    if (!no_diffusion) precomputed.build(source);
+    if (colors.size() == 2) {
+        // Fixed black and white. Color error cannot be represented at any
+        // future pixel. Try carrying only luma with either the usual OKLab
+        // picker or a midpoint threshold in the same space as the residual.
+        for (float gain : {0.85f, 1.0f}) {
+            test(colors, diffuse(precomputed, colors, settings, 0, 0, true, gain));
+            test(colors, diffuse(precomputed, colors, settings, 0, 0, true, gain, true));
+        }
+        return;
+    }
+
+    // Take one deterministic sample per interval. Vary the offset so a
+    // regular stride cannot systematically miss stripes or small glyphs.
+    auto pal = colors;
+    std::vector<Sample> points;
+    auto bin = [](float f) {
+        return static_cast<std::size_t>(std::clamp(static_cast<int>(f * 16), 0, 15));
+    };
+    const auto pixels = source.pixels();
+    const auto count = std::min<std::size_t>(8192, pixels.size());
+    points.reserve(count);
+    for (std::size_t i = 0; i < count; ++i) {
+        auto start = static_cast<std::size_t>(static_cast<std::uint64_t>(i) * pixels.size() /
+                                              count);
+        auto offset = (static_cast<std::uint32_t>(i) * 2654435769u >> 7) % (pixels.size() / count);
+        auto c = linear_to_oklab(pixels[start + offset]);
+        auto index = bin(c.L) * 256 + bin(c.a * 2 + 0.5f) * 16 + bin(c.b * 2 + 0.5f);
+        points.push_back({c, index, 0, 0, 0});
+    }
+
+    // The ranking above ignores dithering. Re-encode and score the real
+    // frame at checkpoints, including the last successful exchange.
+    const int limit = ehb ? 12 : 6;
+    int scored = 0;
+    for (int k = 1; k <= limit; ++k) {
+        bool changed = exchange(
+            points, pal, locked, grid, ehb ? Target::ehb_base : Target::indexed);
+        if (!changed && k - 1 == scored) break;
+        if (!changed || k == 1 || k == 3 || k == limit) {
+            test(pal, dither::apply(source, pal, settings, &precomputed));
+            scored = k;
+        }
+        if (!changed) break;
+    }
+    if (ehb) {
+        // Match residual dark colors using the half-brite member. Start
+        // from the best complete frame, which may precede the final swap.
+        pal = colors;
+        for (int k = 1; k <= 6; ++k) {
+            if (!exchange(points, pal, locked, grid, Target::ehb_half)) break;
+            test(pal, dither::apply(source, pal, settings, &precomputed));
+        }
+    }
+    if (no_diffusion) return;
+    // Very small palettes produce large, often complementary color
+    // errors. Damping chroma more strongly here reduces colored speckle.
+    const auto n = colors.size();
+    auto transport = [&](float edge, float chroma, bool reverse, float luma = 1) {
+        test(colors, diffuse(precomputed, colors, settings, edge, chroma, reverse, luma));
+    };
+    transport(0, n <= 4 ? 0.25f : 0.9f, false);
+    transport(3, n <= 4 ? 0.25f : 0.75f, true);
+
+    // Try to recover brightness detail lost when accumulated error clips.
+    // Keep the same kernel, user strength multiplier and receiving clamp.
+    // EHB also benefits from a gentler alternative in the shadows.
+    if (n <= 4) {
+        transport(0, 0, true, 1.15f);
+        transport(0, 0.55f, true, 1.15f);
+        transport(3, 0, false, 1.3f);
+    } else {
+        transport(0, 0.75f, true, 1.15f);
+        transport(0, 1, true, 1.15f);
+        if (n <= 16) {
+            transport(0, 0.9f, true, 1.15f);
+            transport(3, 0.9f, false, 1.3f);
+        }
+        if (ehb) transport(3, 0.9f, false, 0.75f);
+    }
+}
+}  // namespace png2amiga::palette_pairs

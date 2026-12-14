@@ -47,6 +47,17 @@ struct Grid {
     Color3f (*snap)(Color3f);
     int (*code)(Color3f);
 };
+
+// Plain Amiga modes only. Preserve the existing encode unless a palette
+// exchange or alternate error transport improves the decoded frame.
+void refine_regular(const Image& source,
+                    std::vector<Color3f>& colors,
+                    dither::DitherResult& output,
+                    const dither::Settings& settings,
+                    const std::vector<bool>& locked,
+                    const Grid& grid,
+                    bool ehb = false);
+
 namespace grids {
 inline Color3f snap_ocs(Color3f c) { return palette::quantize_to_ocs(c); }
 inline int code_ocs(Color3f c) { return palette::linear_to_ocs(c); }

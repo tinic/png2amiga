@@ -924,6 +924,14 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
         out.pal_size = 2;
         out.locked_mask = {true, true};
         auto dr = dither::apply(img, std::span<const Color3f>(out.pal.colors), dith);
+        if (fit_pairs && !has_transparency && amiga::is_amiga(mode) &&
+            palette_pairs::plain_fit_mode(mode))
+            palette_pairs::refine_regular(img,
+                                          out.pal.colors,
+                                          dr,
+                                          dith,
+                                          out.locked_mask,
+                                          palette_pairs::grid_for(chipset, mode));
         if (has_transparency) {
             for (std::size_t i = 0; i < tmask.size() && i < dr.indices.size(); ++i)
                 if (tmask[i]) dr.indices[i] = 0;
@@ -1068,6 +1076,13 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
             /*concurrent=*/true);
         palette_pairs::refine(
             img, out.pal.colors, dr, dith, out.locked_mask, palette_pairs::grid_for(chipset, mode));
+        if (amiga::is_amiga(mode))
+            palette_pairs::refine_regular(img,
+                                          out.pal.colors,
+                                          dr,
+                                          dith,
+                                          out.locked_mask,
+                                          palette_pairs::grid_for(chipset, mode));
         pal_span = std::span<const Color3f>(out.pal.colors);
     }
     out.indices = std::move(dr.indices);
@@ -3856,12 +3871,18 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                     result.has_transparency = has_transparency;
                     if (has_transparency) result.transparency_mask = tmask;
                     result.finalize_psnr(*image, pop->total_error);
-                    return result;
+                    if (tile_active || has_transparency || options.match_range ||
+                        !options.reserves.empty() || !options.locks.empty() ||
+                        !options.pins.empty())
+                        return result;
+                    // The regular EHB palette search can beat the population
+                    // result. Keep both eligible, as on the AGA sweep path.
+                    ehb_sweep_result = std::move(result);
                 }
             }
             // Fall through to legacy sweep on pop failure.
         }
-        if (ehb_can_sweep) {
+        if (ehb_can_sweep && !ehb_sweep_result) {
             struct EhbPlainTrial {
                 Palette base_pal;
                 Palette ehb_pal;
@@ -4215,6 +4236,13 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                           base_locked,
                                           encode_palette,
                                           /*concurrent=*/true);
+                palette_pairs::refine_regular(*image,
+                                              ehb_pal.colors,
+                                              dither_result,
+                                              dith,
+                                              base_locked,
+                                              palette_pairs::kOcs,
+                                              true);
                 base_pal.colors.assign(ehb_pal.colors.begin(), ehb_pal.colors.begin() + 32);
             }
         }
@@ -5000,7 +5028,8 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                            options.locks,
                                            options.reserves,
                                            options.pins,
-                                           tmask);
+                                           tmask,
+                                           /*fit_pairs=*/true);
             if (!trial) return std::unexpected{trial.error()};
             if (options.on_progress) options.on_progress(1.0f, "done");
             std::vector<Color3f> used_pal(trial->pal.colors.begin(),

@@ -8,7 +8,7 @@ import tempfile
 from PIL import Image
 
 
-def replay(stem, dpf, ham=False):
+def replay(stem, dpf, ham=False, ehb=False, monochrome=False):
     data = stem.with_suffix('.iff').read_bytes()
     chunks = {}
     pos = 12
@@ -28,6 +28,14 @@ def replay(stem, dpf, ham=False):
         assert int.from_bytes(chunks[b'CAMG'], 'big') & 0x800
         if depth == 6:
             assert all(c % 17 == 0 for rgb in palette for c in rgb)
+    if monochrome:
+        assert depth == 1 and palette == [(0, 0, 0), (255, 255, 255)]
+    if ehb:
+        assert depth == 6 and len(palette) == 32
+        assert int.from_bytes(chunks[b'CAMG'], 'big') & 0x80
+        assert all(c % 17 == 0 for rgb in palette for c in rgb)
+        # Halve each 4-bit DAC value before expanding it to a preview byte.
+        palette += [tuple((c // 17 >> 1) * 17 for c in rgb) for rgb in palette]
     changes = chunks.get(b'PCHG', b'')
     flags = int.from_bytes(changes[2:4], 'big') if changes else 0
     mask = changes[20:20 + 4 * ((height + 31) // 32)] if changes else b''
@@ -102,13 +110,24 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', required=True)
     parser.add_argument('--in', dest='source', required=True)
-    parser.add_argument('--case', choices=('aga', 'ocs', 'dpf', 'dpf-sliced', 'ham6', 'ham6-best',
+    parser.add_argument('--case', choices=('aga', 'ocs', 'ehb', 'lores', 'hires', 'mono',
+                                           'dpf', 'dpf-sliced', 'ham6', 'ham6-best',
                                            'ham6-sliced', 'ham8', 'ham8-sliced'), required=True)
     args = parser.parse_args()
     dpf = args.case.startswith('dpf')
     ham = args.case.startswith('ham')
     flags = ['--mode', 'lores', '--width', '320', '--height', '16']
-    if ham:
+    plain = args.case in ('ehb', 'lores', 'hires', 'mono')
+    if plain:
+        mode = 'lores' if args.case == 'mono' else args.case
+        flags = ['--mode', mode, '--width', '160', '--height', '96']
+        if args.case == 'mono':
+            flags += ['--depth', '1']
+        if args.case == 'lores':
+            flags += ['--depth', '2']
+        if args.case == 'hires':
+            flags += ['--depth', '4', '--dither', 'atkinson']
+    elif ham:
         flags = ['--mode', args.case.split('-')[0], '--width', '97', '--height', '55']
         if args.case.endswith('-sliced'):
             flags += ['--sliced']
@@ -125,10 +144,12 @@ def main():
         for suffix in ('.iff', '.png'):
             subprocess.run([args.cli, *flags, args.source, str(stem.with_suffix(suffix))],
                            check=True, capture_output=True)
-        precision = replay(stem, dpf, ham)
+        precision = replay(stem, dpf, ham, args.case == 'ehb', args.case == 'mono')
         if ham and args.case.endswith('-sliced'):
             assert precision == (2 if args.case.startswith('ham8') else 1)
-        if not dpf and not ham:
+        if plain:
+            assert precision == 0
+        elif not dpf and not ham:
             assert precision == (2 if args.case == 'aga' else 1)
     print(f'PASS: {args.case} exported pixels match preview')
 

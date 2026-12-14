@@ -23,6 +23,26 @@ for (const name of ['png2amiga', 'png2amiga-nosimd']) {
     }
     return r.s2
   }
+  // Exercise plain palettes separately from the copper paths above.
+  for (const [file, options, floor] of [
+    ['ramps.png', { mode: 'lores', depth: 1 }, -95],
+    ['maui.jpg', { mode: 'lores', depth: 2 }, -29],
+    ['ramps.png', { mode: 'lores', depth: 4, dither: 'atkinson' }, 8],
+    ['ramps.png', { mode: 'lores', depth: 5, dither: 'none' }, 16.5],
+    ['shooter.png', { mode: 'hires', depth: 4 }, 33],
+    ['lovers.jpg', { mode: 'ehb' }, 62],
+    ['photo.jpg', { mode: 'ehb' }, 59],
+  ]) {
+    const r = encoder.convertRGBA(new Uint8Array(await readFile('examples/' + file)), options)
+    assert.ok(!r.error, r.error)
+    assert.equal(r.width, options.mode === 'hires' ? 640 : 320)
+    assert.equal(r.rgba.length, r.width * r.height * 4)
+    assert.ok(Number.isFinite(r.s2) && r.s2 >= floor, `${file} ${options.mode} S2 ${r.s2}`)
+    for (let i = 0; i < r.rgba.length; i++) {
+      if (i % 4 !== 3) assert.equal(r.rgba[i] % 17, 0)
+    }
+    console.log(name, file, options, r.s2)
+  }
   const normal = convert(320, false)
   const small = convert(96, false)
   const best = convert(96, true)

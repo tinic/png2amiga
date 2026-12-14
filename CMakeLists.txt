@@ -59,6 +59,7 @@ set(PNG2AMIGA_CORE_SOURCES
     src/preprocess.cpp
     src/quantize.cpp
     src/quantize_metal_wrap.cpp
+    src/indexed_refine.cpp
     src/palette_search.cpp
     src/dither.cpp
     src/smooth_dither.cpp
@@ -112,6 +113,8 @@ if(EMSCRIPTEN)
     # support and imports whichever module the browser can actually run.
     # Both are always built: the worker's fallback import has to resolve at
     # Vite build time, so an optional second variant would break the web build.
+    # Keep the JS bridge compact. The pixel loops in the core stay at -O3.
+    set_source_files_properties(src/wasm_bindings.cpp PROPERTIES COMPILE_OPTIONS "-Os")
     set(PNG2AMIGA_WASM_TARGETS png2amiga_wasm png2amiga_wasm_nosimd)
     foreach(tgt IN LISTS PNG2AMIGA_WASM_TARGETS)
     add_executable(${tgt}
@@ -2961,6 +2964,43 @@ sys.exit(0 if ok else 1)")
     _add_score_test(hires         out.iff 23.8 --mode hires --depth 4)
     _add_score_test(ehb           out.iff 53.3 --mode ehb)
     _add_score_test(ham6          out.iff 71.4 --mode ham6)
+    # Plain Amiga diffusion, palette-only exchange, and paired EHB slots.
+    add_test(NAME "output-score-regular-four-colors"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg --out out.png --score-min -29.0
+            -- --mode lores --depth 2)
+    add_test(NAME "output-score-regular-atkinson"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/ramps.png --out out.png --score-min 8.0
+            -- --mode lores --depth 4 --dither atkinson)
+    add_test(NAME "output-score-regular-palette-only"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/ramps.png --out out.png --score-min 16.5
+            -- --mode lores --depth 5 --dither none)
+    add_test(NAME "output-score-regular-hires"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/shooter.png --out out.iff --score-min 33.0
+            -- --mode hires --depth 4)
+    add_test(NAME "output-score-regular-ehb"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/photo.jpg --out out.iff --score-min 59.0
+            -- --mode ehb)
+    add_test(NAME "output-score-regular-ehb-best"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/asterix.png --out out.iff
+            --score-min 0 --not-below-without best -- --mode ehb --width 96 --best)
+    add_test(NAME "output-score-regular-monochrome"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/ramps.png --out out.png --score-min -95.0
+            -- --mode lores --depth 1)
+    add_test(NAME "output-score-regular-monochrome-best"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/ramps.png --out out.png
+            --score-min -95.0 --not-below-without best -- --mode lores --depth 1 --best)
+    add_test(NAME "output-score-regular-ehb-half-brite"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/lovers.jpg --out out.iff --score-min 62.0
+            -- --mode ehb)
     # This dark scene benefits from the softened diffusion target.
     add_test(NAME "output-score-ham6-dark"
         COMMAND ${_score_chk}
@@ -3164,7 +3204,7 @@ sys.exit(0 if ok else 1)")
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_gba_replay.py
             --cli $<TARGET_FILE:png2amiga> --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png)
 
-    foreach(_case IN ITEMS "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best"
+    foreach(_case IN ITEMS "mono" "lores" "hires" "ehb" "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best"
                            "ham6-sliced" "ham8" "ham8-sliced")
         add_test(NAME "amiga-export-replay-${_case}"
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_amiga_export_replay.py

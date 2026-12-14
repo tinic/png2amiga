@@ -439,3 +439,113 @@ runner-up color pair only where a thin stroke continues across the join.
 Use native export replay and compare with ZX's shared-BRIGHT 8×8 cells.
 For Atari, try allocating the shortest-lived slots first, and measure
 whether that reduces the remaining near-black error on macaw.
+
+## 2026-12-13 · Regular Amiga palettes and error diffusion
+
+Compared with ff627421 in native Release builds on Apple Silicon. This
+pass covers plain Lores and Hires (including interlace), their 1–5 plane
+auto palettes and OCS EHB. Copper planners retain their own searches.
+The normal result stays eligible throughout. Each alternative must beat
+the current decoded frame by more than 0.001 SSIMULACRA2 (S2) points.
+Plain OCS EHB Best compares the population winner with the regular encode
+when the source and palette constraints match.
+
+- Start with the existing fitted palette. Rank 4,096 OKLab bins by
+  residual error on up to 8,192 stratified samples. Snap the twelve
+  leading weighted centroids to register values. Score the net gain of
+  adding each color and removing each unlocked register using nearest and
+  runner-up distances. Count an EHB register and its half-brite color as
+  a single unit. Redither and score the full image after 1, 3 and up to
+  6 swaps (12 for EHB). With dithering off only the palette can change.
+- Starting from the best EHB palette, invert the half-brite shift for
+  dark targets. Compare all eight bright partners that produce the same
+  four-bit half-brite value. Test up to six more exchanges. This added
+  0.60 S2 on average (10 wins and 8 ties) over the first EHB search.
+- For Floyd–Steinberg, Atkinson, Sierra Lite, Stucki and Jarvis, try
+  carrying less chroma than luma, reversing the initial serpentine
+  direction, and reducing transfer across sharp source edges. Keep the
+  chosen kernel, strength multiplier and per-channel receiving clamp.
+  Trying luma gains of 1.15 and 1.30 helped small palettes. Increasing
+  the gain to 1.50 added little. Reuse the prepared sRGB source and
+  keep only three rows of residuals.
+- At one bitplane retain the fixed black and white registers, carry
+  luma alone, and compare OKLab selection against the sRGB luma midpoint.
+  Shifting the threshold toward black or white helped some scores but
+  risked losing contrast. Keep the midpoint. With dithering off there
+  is no search at this depth.
+- Skip user palettes, reserves, transparency, ordered patterns and
+  unsupported kernels. Honor locked registers in the exchange. Keep
+  zero strength or zero clamp on their original diffusion paths.
+
+### Results
+
+See [all 198 paired runs](regular.csv). Each row uses the same flags
+and default geometry for both builds. Every group has ten examples
+and eight held-out local test-suite images. Each mean includes ties.
+At CLI precision 183 improved, 15 tied and none fell. The mean gain
+was 4.21 S2 and the median 1.62. The 88 held-out runs averaged +3.11.
+The first 144 color runs improved in 129 cases, up from 109 before
+the wider luma search. Gradients can have large negative starting
+scores. A large gain on a ramp need not carry over to photographs.
+
+| Mode and colors | Diffusion | Wins / 18 | Mean ΔS2 | Held-out ΔS2 |
+| --- | --- | ---: | ---: | ---: |
+| Lores 2 | Floyd–Steinberg | 18 | 7.69 | 2.24 |
+| Hires 2 | Floyd–Steinberg | 18 | 6.52 | 1.40 |
+| Lores 2 | Atkinson | 18 | 7.50 | 2.39 |
+| Lores 4 | Floyd–Steinberg | 18 | 5.66 | 5.66 |
+| Lores 8 | Floyd–Steinberg | 18 | 3.58 | 3.80 |
+| Lores 32 | Floyd–Steinberg | 16 | 1.06 | 1.25 |
+| Hires 16 | Floyd–Steinberg | 15 | 2.65 | 3.24 |
+| OCS EHB | Floyd–Steinberg | 18 | 4.82 | 7.13 |
+| Lores 16 | Atkinson | 15 | 3.10 | 3.22 |
+| Lores 32 | None | 14 | 0.80 | 1.07 |
+| Lores 16 | Sierra Lite | 15 | 2.97 | 2.79 |
+
+Median end-to-end CLI time was 187 ms before and 252 ms after. Runs
+alternated execution order with other builds active. Remeasure on an
+idle machine before drawing performance conclusions. The browser builds
+compile the JavaScript bindings with -Os and keep core encoding at -O3.
+
+Using details.py on plain, unscaled 224×144 center crops of asterix,
+chuck29, fantasy, grungy, space3, ramps and shooter, strong-edge mean
+absolute error fell by 0.291 in Lores, 0.537 in Hires and 0.388 in EHB.
+Check individual images too. On grungy, Hires rose from 5.63 to 5.97
+while EHB fell from 6.00 to 5.95. EHB fantasy fell from 7.34 to 7.09. Lores
+dark-pair error increased by 0.019 on average. A separate one-bit check
+on the ten example crops in Lores and Hires measured absolute error in
+8×8 mean sRGB luma against the source. Average error fell from 31.49
+to 11.45 byte levels, with a regression on grungy in Lores.
+
+### Next experiments
+
+- A 24-variant screen of boosted luma and different chroma weights on
+  ten examples at each of 64, 128 and 256 AGA colors gained only 0.010,
+  0.073 and 0.009 S2 on average even taking the best per image. Try
+  splitting clusters with high local variance, followed by merging
+  nearby clusters that rarely appear on the same edge. Test on AGA
+  gradients and text before enabling it.
+- Compare the strongest few candidates on both full-frame S2 and local
+  contrast. Test a penalty for ringing on flat sides of edges with the
+  three crops above. Separate repeated texture from isolated boundaries.
+- In EHB, check coupled swaps that can merge two dark targets when one
+  is the exact half-brite of the other, then spend the freed register
+  on a color missed by both. Validate the palette and bitplane replay.
+- Compare spatially adaptive chroma attenuation with a fixed gain on
+  near-black ramps. Try phase decorrelation between scanlines in 1bpp
+  and measure both small-text legibility and 8×8 brightness error.
+
+### Verification
+
+The CLI and native API matched on 20 targeted cases including one-plane
+Best, interlace, dual playfield, a locked EHB slot and AGA. Twelve
+bypass cases produced byte-identical IFF files against ff627421,
+including fixed palettes, ordered patterns, reserves, zero strength,
+zero clamp and high-depth AGA. The independent ILBM decoder now checks
+plain Lores, Hires, black and white and EHB against the PNG preview.
+For EHB it derives the dark entries directly from the 32 stored colors.
+The WebAssembly smoke test covers all four paths in both builds.
+
+The integrated Release build passed all 87 selected CTests, including
+the replay checks and Best score comparisons. The complete native
+survey matched on 135 of 135 CLI/API paths.
