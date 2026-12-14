@@ -3040,6 +3040,20 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg --out out.iff --score-min 85.8
             -- --mode hires --chipset aga --depth 8 --height 128)
+    # Local detail and phase in monochrome, independent lightness at
+    # 16 colors and native CPC ink selection. Previously -68.53, 36.67, -54.88.
+    add_test(NAME "output-score-regular-mono-atkinson"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/grungy.png --out out.iff --score-min -67.6
+            -- --mode lores --depth 1 --dither atkinson)
+    add_test(NAME "output-score-regular-hires-feedback"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/fantasy.png --out out.iff --score-min 37.0
+            -- --mode hires --depth 4)
+    add_test(NAME "output-score-cpc-mode1-inks"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/fantasy.png --out out.png --score-min -53.5
+            -- --mode cpc-mode1)
     # This dark scene benefits from the softened diffusion target.
     add_test(NAME "output-score-ham6-dark"
         COMMAND ${_score_chk}

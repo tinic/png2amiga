@@ -1,6 +1,7 @@
 #include "palette_pairs.hpp"
 #include <cstdint>
 #include <limits>
+#include <optional>
 
 namespace png2amiga::palette_pairs {
 namespace {
@@ -206,6 +207,8 @@ struct Decision {
     float luma_edge = 0;
     float lightness_feedback = 0;  // zero uses the common feedback above
     bool opsin = false;
+    float mono_detail = 0;
+    float mono_phase = 0;
 };
 
 // Approximate XYB brightness with one cube root of the mean L/M
@@ -279,7 +282,21 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
                     }
                 }
             } else {
-                which = luma_of(decision) >= 0.5f ? 1 : 0;
+                float level = luma_of(decision);
+                if (pick.mono_detail > 0) {
+                    // Favor ink on the bright side of a fine stroke. A small
+                    // alternating threshold breaks ties in uniform midtones.
+                    // Neither term enters the propagated residual.
+                    const float near = (luma_of(src[x ? i - 1 : i]) +
+                                        luma_of(src[x + 1 < w ? i + 1 : i]) +
+                                        luma_of(src[y ? i - w : i]) +
+                                        luma_of(src[y + 1 < h ? i + w : i])) *
+                                       0.25f;
+                    const float detail = pick.mono_detail * (luma_of(src[i]) - near);
+                    const float phase = ((x + y) & 1) ? pick.mono_phase : -pick.mono_phase;
+                    level += std::clamp((detail + phase) * d.strength, -ec, ec);
+                }
+                which = level >= 0.5f ? 1 : 0;
             }
             r.indices[i] = static_cast<std::uint8_t>(which);
             r.total_error += fma_dist_sq(lab, labs[which]);
@@ -307,11 +324,13 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
     return r;
 }
 
-// Mean absolute error of horizontal and vertical luma differences on
-// strong source edges. Match details.py's byte rounding and threshold.
-float edge_error(const dither::PrecomputedImage& image,
-                 const std::vector<Color3f>& palette,
-                 const dither::DitherResult& frame) {
+}  // namespace
+
+// Match details.py's byte rounding and thresholds for horizontal and
+// vertical steps. Also accumulate signed tone error within each 8x8 tile.
+DetailError detail_error(const dither::PrecomputedImage& image,
+                         const std::vector<Color3f>& palette,
+                         const dither::DitherResult& frame) {
     auto luma = [](Color3f s) {
         auto byte = [](float v) { return static_cast<int>(v * 255 + 0.5f); };
         return 2126 * byte(s.r) + 7152 * byte(s.g) + 722 * byte(s.b);
@@ -322,20 +341,34 @@ float edge_error(const dither::PrecomputedImage& image,
     std::int64_t sum = 0;
     std::size_t count = 0;
     const auto w = image.width;
+    DetailError error;
+    std::vector<int> blocks((w + 7) / 8);
     for (std::size_t i = 0; i < frame.indices.size(); ++i) {
         const int src = luma(image.image_s[i]);
+        const int decoded = levels[frame.indices[i]];
+        blocks[(i % w) / 8] += decoded - src;
+        // Include partial tiles at the right and bottom, weighted by area.
+        if ((i + 1) % (8 * w) == 0 || i + 1 == frame.indices.size()) {
+            for (auto& block : blocks) {
+                error.blocks += std::abs(block);
+                block = 0;
+            }
+        }
         auto compare = [&](std::size_t j) {
-            const int step = src - luma(image.image_s[j]);
+            const int neighbor = luma(image.image_s[j]);
+            const int step = src - neighbor;
+            const int delta = std::abs(decoded - levels[frame.indices[j]] - step);
+            if (std::max(src, neighbor) < 32 * 10000) error.dark += delta;
             if (std::abs(step) < 20 * 10000) return;
-            sum += std::abs(levels[frame.indices[i]] - levels[frame.indices[j]] - step);
+            sum += delta;
             ++count;
         };
         if (i % w) compare(i - 1);
         if (i >= w) compare(i - w);
     }
-    return count ? static_cast<float>(sum) / (10000 * static_cast<float>(count)) : 0;
+    if (count) error.edge_mae = static_cast<float>(sum) / (10000 * static_cast<float>(count));
+    return error;
 }
-}  // namespace
 
 void refine_regular(const Image& source,
                     std::vector<Color3f>& colors,
@@ -353,10 +386,7 @@ void refine_regular(const Image& source,
     const bool no_diffusion = method == M::none;
     const bool large = !ehb && colors.size() > 32;
     if (no_diffusion && (colors.size() == 2 || large)) return;
-    if (!no_diffusion && (settings.strength <= 0 || settings.error_clamp <= 0 ||
-                          (method != M::floyd_steinberg && method != M::atkinson &&
-                           method != M::sierra_lite && method != M::stucki && method != M::jarvis)))
-        return;
+    if (!no_diffusion && !regular_diffusion(settings)) return;
 
     ssimulacra2::PrecomputedSource ref;
     ref.prepare(source.pixels(), source.width(), source.height());
@@ -365,14 +395,18 @@ void refine_regular(const Image& source,
     dither::PrecomputedImage precomputed;
     if (!no_diffusion) precomputed.build(source);
     float edge_limit = -1;
+    std::optional<DetailError> detail_limit;
     auto test = [&](const std::vector<Color3f>& pal, dither::DitherResult r, bool guard = false) {
         auto score = score_indexed(ref, pal, r.indices);
         if (score > best + 0.001f) {
             // Anchor the new trials to the previous search result. Compute
             // the limit only on an S2 win and never relax it between trials.
             if (guard) {
-                if (edge_limit < 0) edge_limit = edge_error(precomputed, colors, output) + 0.05f;
-                if (edge_error(precomputed, pal, r) > edge_limit) return;
+                if (edge_limit < 0)
+                    edge_limit = detail_error(precomputed, colors, output).edge_mae + 0.05f;
+                const auto error = detail_error(precomputed, pal, r);
+                if (error.edge_mae > edge_limit) return;
+                if (detail_limit && !error.preserves(*detail_limit)) return;
             }
             best = score;
             if (&colors != &pal) colors = pal;
@@ -400,6 +434,21 @@ void refine_regular(const Image& source,
         midpoint(0.85f, 1, 512);
         midpoint(0.85f, 0.5f, 64);
         midpoint(0.85f, 1.5f, 64);
+        // Protect the old winner's shadows and local brightness even
+        // when a regular dot pattern scores well on the full image.
+        detail_limit = detail_error(precomputed, colors, output);
+        auto stroke = [&](float gain, float edge, float detail, float phase) {
+            Decision pick{.luma_edge = edge, .mono_detail = detail, .mono_phase = phase};
+            test(colors,
+                 diffuse(precomputed, colors, settings, 0, 0, false, gain, true, pick),
+                 true);
+        };
+        for (float gain : {0.85f, 1.f}) {
+            stroke(gain, 0, 0.5f, 0.08f);
+            stroke(gain, 0, 1.5f, 0.15f);
+        }
+        stroke(0.85f, 512, 1.5f, 0.08f);
+        stroke(0.85f, 512, 1.5f, 0.15f);
         return;
     }
 
@@ -487,15 +536,25 @@ void refine_regular(const Image& source,
         // The second pattern can overtake the first after grid snapping.
         if (winner.score - runner.score <= 0.5f) fit(runner, true);
         fit(directional, true);
-        if (!large) return;
+        if (!large && initial.size() != 16) return;
 
         // Protect the previous result even if it improved on the first
         // fit's edge error. Never move the ceiling up between searches.
-        if (edge_limit >= 0)
-            edge_limit = std::min(edge_limit, edge_error(precomputed, colors, output) + 0.05f);
-        auto split = colors;
-        if (split_register(precomputed, output, split, locked, grid))
-            test(split, encode(split, winner), true);
+        if (!large) {
+            // At 16 colors a remapped dark register can introduce a
+            // bright speck even when the average edge error decreases.
+            // Protect shadow contrast, allowing shifts in block means.
+            detail_limit = detail_error(precomputed, colors, output);
+            detail_limit->blocks = std::numeric_limits<std::int64_t>::max();
+        } else {
+            if (edge_limit >= 0) {
+                const auto error = detail_error(precomputed, colors, output);
+                edge_limit = std::min(edge_limit, error.edge_mae + 0.05f);
+            }
+            auto split = colors;
+            if (split_register(precomputed, output, split, locked, grid))
+                test(split, encode(split, winner), true);
+        }
 
         // Keep the original palette for both lightness models. Rank
         // independently so one cannot crowd out the other before fitting.

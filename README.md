@@ -272,13 +272,19 @@ tries sending less error across sharp brightness changes. It rejects
 these additional candidates if average contrast error on strong edges
 increases by more than 0.05 on a 0–255 brightness scale.
 
+For black and white it also tries shifting the threshold according to
+local contrast and alternating its position between neighboring pixels.
+This can make a checker pattern more visible in midtones. The encoder
+keeps the change only if strong-edge error, shadow contrast error and
+local brightness error in 8×8 blocks all stay level or improve.
+
 For 64–256 indexed AGA colors, the encoder also tries a palette split.
 It separates lighter and darker pixels that share a register with high
 brightness error. It uses a free slot or merges two similar colors to
-make room. During diffusion it tests carrying more color feedback than
-brightness feedback when choosing the next register. These trials can
-preserve fine lines and dark texture at the cost of slower encoding and
-sometimes greater per-channel color error.
+make room. At both 16 colors and 64–256 indexed AGA colors, it tests
+giving color errors more weight than brightness errors when choosing
+the next register. This can preserve fine lines and dark texture at
+the cost of slower encoding and sometimes greater per-channel color error.
 
 Locked colors stay fixed. The extra diffusion search skips fixed palettes,
 reserves, transparency, Sliced and Strips. When comparing regular modes
@@ -547,6 +553,11 @@ preview + `.bin` (raw 16384 bytes) or `.scr` (128-byte AMSDOS header, load
 Array byte `0x40|hw` per ink; Plus: `R<<4|B`, `G` per ink, the ASIC
 palette-RAM order) + `.h` (screen + inks as firmware numbers and Gate
 Array bytes, or Plus `0x0GRB` words and ASIC bytes).
+
+With Floyd–Steinberg, Atkinson, Sierra Lite, Stucki or Jarvis, classic
+Mode 1 compares 16 more four-ink palettes at 320×200 after ranking
+them at 80×50. A palette must improve SSIMULACRA2 without increasing
+strong-edge, shadow contrast, 8×8 brightness or mean absolute RGB error.
 
 SMS / GG + CPC: `--depth` / `--chipset` are no-ops; reserve / lock /
 external-palette flags and `.iff` / viewer outputs are rejected.

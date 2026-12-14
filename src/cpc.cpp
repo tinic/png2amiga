@@ -94,7 +94,8 @@ std::vector<color_space::OKLab> blur3(const std::vector<color_space::OKLab>& in,
 std::vector<Color3f> search_small_inkset(const Image& image,
                                          std::size_t K,
                                          const dither::Settings& settings,
-                                         std::span<const Color3f> gamut) {
+                                         std::span<const Color3f> gamut,
+                                         std::vector<std::vector<Color3f>>& alternatives) {
     constexpr std::size_t PW = 80, PH = 50;
     auto proxy = scale::resample(image, PW, PH);
     if (!proxy) return {};
@@ -141,13 +142,23 @@ std::vector<Color3f> search_small_inkset(const Image& image,
                 ob[i].L - src_blur[i].L, ob[i].a - src_blur[i].a, ob[i].b - src_blur[i].b);
         score[ci] = lf + 0.1f * px;
     });
-    std::size_t best = 0;
-    for (std::size_t ci = 1; ci < combos.size(); ++ci)
-        if (score[ci] < score[best]) best = ci;
-    std::vector<Color3f> inks(K);
-    for (std::size_t k = 0; k < K; ++k)
-        inks[k] = gamut[combos[best][k]];
-    return inks;
+    auto take_best = [&] {
+        const auto it = std::min_element(score.begin(), score.end());
+        const auto& combo = combos[static_cast<std::size_t>(it - score.begin())];
+        *it = std::numeric_limits<float>::infinity();
+        std::vector<Color3f> pal(K);
+        for (std::size_t k = 0; k < K; ++k)
+            pal[k] = gamut[combo[k]];
+        return pal;
+    };
+    auto first = take_best();
+    // Four adjacent Mode 1 pixels collapse into one proxy pixel.
+    // Retain several competing sets in stable firmware order for ties.
+    if (K == 4 && palette_pairs::regular_diffusion(settings)) {
+        for (int i = 0; i < 16; ++i)
+            alternatives.push_back(take_best());
+    }
+    return first;
 }
 
 }  // namespace
@@ -283,6 +294,7 @@ Result<EncodeResult> encode(const Image& image,
     // picker, as for EGA's 64), or K of the 4096-color RGB444 gamut (the
     // OCS gamut — same brute-force quantizer as OCS lores).
     std::vector<Color3f> inks;
+    std::vector<std::vector<Color3f>> alternatives;
     if (plus) {
         auto pal = quantize::quantize(image, K, quantize::Algorithm::ocs_bruteforce);
         if (!pal) return std::unexpected{pal.error()};
@@ -291,7 +303,7 @@ Result<EncodeResult> encode(const Image& image,
             c = palette::quantize_to_ocs(c);
     } else {
         static const auto gamut = firmware_gamut();
-        inks = (K <= 4) ? search_small_inkset(image, K, settings, gamut)
+        inks = (K <= 4) ? search_small_inkset(image, K, settings, gamut, alternatives)
                         : quantize::gamut_histogram(image, K, gamut).colors;
     }
     if (inks.size() > K) inks.resize(K);
@@ -306,6 +318,43 @@ Result<EncodeResult> encode(const Image& image,
         const auto& grid = plus ? palette_pairs::kOcs : kFirmwareGrid;
         palette_pairs::joint_refit(image, inks, dres, {}, grid, false, encode, true);
         palette_pairs::refine_with(image, inks, dres, {}, grid, encode, true);
+    }
+    if (!alternatives.empty()) {
+        // Compare at native resolution against the fully refitted winner.
+        // Keep its detail limits fixed across the whole shortlist.
+        ssimulacra2::PrecomputedSource ref;
+        ref.prepare(image.pixels(), W, H);
+        dither::PrecomputedImage prepared;
+        prepared.build(image);
+        // A different choice of four inks can improve every luma metric
+        // while introducing a strong color cast. Compare absolute sRGB
+        // error too, using the same prepared pixels as the diffuser.
+        auto color_error = [&](const std::vector<Color3f>& pal, const dither::DitherResult& frame) {
+            std::array<Color3f, 4> srgb;
+            for (std::size_t k = 0; k < srgb.size(); ++k)
+                srgb[k] = color_space::linear_to_srgb(pal[k]);
+            double sum = 0;
+            for (std::size_t i = 0; i < frame.indices.size(); ++i) {
+                const auto delta = prepared.image_s[i] - srgb[frame.indices[i]];
+                sum += static_cast<double>(std::abs(delta.r) + std::abs(delta.g) +
+                                           std::abs(delta.b));
+            }
+            return sum;
+        };
+        const double color_limit = color_error(inks, dres);
+        const auto limit = palette_pairs::detail_error(prepared, inks, dres);
+        float best = palette_pairs::score_indexed(ref, inks, dres.indices);
+        for (auto& pal : alternatives) {
+            auto trial = dither::apply(image, pal, settings, &prepared);
+            if (color_error(pal, trial) > color_limit) continue;
+            if (!palette_pairs::detail_error(prepared, pal, trial).preserves(limit)) continue;
+            const auto score = palette_pairs::score_indexed(ref, pal, trial.indices);
+            if (score > best + 0.001f) {
+                best = score;
+                inks = std::move(pal);
+                dres = std::move(trial);
+            }
+        }
     }
 
     EncodeResult res;

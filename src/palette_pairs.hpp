@@ -48,6 +48,29 @@ struct Grid {
     int (*code)(Color3f);
 };
 
+// Compare only frames of the same source. Dark-pair and block counts
+// are then fixed, so their absolute error sums need no normalization.
+struct DetailError {
+    float edge_mae{};
+    std::int64_t dark{};
+    std::int64_t blocks{};
+
+    bool preserves(const DetailError& baseline) const {
+        return edge_mae <= baseline.edge_mae && dark <= baseline.dark && blocks <= baseline.blocks;
+    }
+};
+DetailError detail_error(const dither::PrecomputedImage& image,
+                         const std::vector<Color3f>& palette,
+                         const dither::DitherResult& frame);
+
+inline bool regular_diffusion(const dither::Settings& settings) {
+    using M = dither::Method;
+    const auto method = settings.method;
+    return settings.strength > 0 && settings.error_clamp > 0 &&
+           (method == M::floyd_steinberg || method == M::atkinson || method == M::sierra_lite ||
+            method == M::stucki || method == M::jarvis);
+}
+
 // Plain Amiga modes only. Preserve the existing encode unless a palette
 // exchange or alternate error transport improves the decoded frame.
 void refine_regular(const Image& source,

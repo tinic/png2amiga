@@ -1017,3 +1017,231 @@ very few strong edges. Try choosing the second split from residuals
 after redithering. Check the Lores 256 ties and the dark checker in
 128-color output. Then test the CPC pair shortlist and the one-plane
 brightness correction proposed in the previous entry.
+
+## 2026-12-13 · Monochrome tone and detail
+
+Baseline 83500d3e (encoder 1fc3aba5). The previous web release passed
+its manifest check and the heartbeat recorded a verified push. The
+plain one-plane path in both native entry points uses black and white.
+With the midpoint picker, damping error across edges can leave patches
+too dark or too light. Start with the chuck29 and space3 crops and test
+whether a slow, signed local error signal can recover that brightness.
+Compare against the previous winner on S2, strong edges and 8×8 means.
+
+### Development experiments
+
+- In a temporary build, send a second signal along the user's kernel.
+  Mix one eighth of the current source-minus-decoded luma with seven
+  eighths of the previous signal. Add it before the receiving clamp.
+  Compare four strengths, two damping factors for that signal, three
+  for ordinary diffusion and two residual gains. The 48 trials gave
+  only three S2 wins across 37 cases. Requiring the old edge tolerance
+  and no increase in 8×8 error left just one (+0.195 S2). For example,
+  on chuck29 the first setting cut block error from 10.16 to 4.74 but
+  increased edge error from 131.71 to 161.33 and lost 2.95 S2. Reject.
+- The 37 cases were seven native Lores crops and ten examples each
+  with Lores and Hires Floyd–Steinberg and Lores Atkinson. Compare
+  midpoint selection using the difference from the four axial neighbors
+  and an alternating threshold. A 48-way screen including smoothing
+  gave 13 S2 wins, seven with the same two checks. On grungy the top
+  S2 candidate gained 1.36 but raised edge error by 24.64. Try positive
+  detail gains and alternate phases separately. The follow-up tested
+  36 combinations on the 27 Lores cases. A phase amplitude of 0.24
+  never led after the checks.
+- For the integrated version use six decisions. Scale the local contrast
+  and alternating offset by the requested strength and bound their sum
+  by the receiving clamp. Apply this only when choosing black or white.
+  The user's diffusion kernel still carries the residual from the
+  original target. Compare all six to the same previous winner and
+  require an S2 gain above 0.001, no increase in strong-edge MAE, in
+  dark-pair MAE or in absolute 8×8 mean luma error. The encoder counts
+  partial border tiles by area. The exploratory screen and details.py
+  use complete blocks only. All saved crop sizes divide evenly by eight.
+- Also tested the AGA lightness picker on four, eight and sixteen
+  registers. Compare chroma feedback 0.5, 1.4 and 2.5 with both lightness
+  models and refit the top pattern for each. Across ten examples with
+  each setting, there were no wins in Lores four or eight colors with
+  Floyd–Steinberg or sixteen with Atkinson. In Hires sixteen, fantasy
+  gained 0.85 S2 and edge error fell from 16.07 to 14.10 at 1.4 with
+  the opsin approximation. OKLab gained 0.81 with 13.85 edge error.
+  Asterix still tied at 49.16. Test the existing AGA feedback search
+  at sixteen colors, retaining its 0.05 edge tolerance. Register
+  splitting remains exclusive to the larger AGA palettes.
+
+### Classic Amstrad CPC
+
+Code inspection found that a single 80×50 proxy winner seeds the full
+palette fit. Measured 16 additional ink sets in proxy score order at
+native size after the existing fits. All ten Mode 2 examples failed
+to improve jointly on S2, edges and 8×8 means. For example, the S2
+leader on space3 gained 35.50 but increased edge MAE by 23.59 and RGB
+MAE by 16.02. Keep Mode 2 unchanged.
+
+For Mode 1 the same search found five of ten S2 wins after checking
+edges and brightness. On shooter, dark-pair error rose by 29.09
+despite lower edge error and +2.55 S2. Use the same three checks as
+the new monochrome decisions. On photo the +9.23 trial added 7.57
+dark error, while a +2.08 trial reduced it by 0.16. These screening
+figures use floating-point source luma. The final guard uses rounded
+bytes. Keep the fully refitted incumbent and compare whole palettes
+of four distinct firmware colors with the requested dither at 320×200.
+
+### Guard revisions and native review
+
+[48 crop comparisons](ink-detail.csv) use 224×144 Amiga and 320×200
+CPC center crops with `--no-scale`. The source is the lossless RGB
+input to both CLIs. Reverse nearest-neighbor display scaling before
+measuring. Used seven examples and the antialiased digit fixture for
+each setting. For CPC extend the fixture on the bottom and right by
+reflection to the native raster. Use the original top-left 224×144
+for region_errors. Saved the source and both native previews locally
+in `build/encoding-quality/83500d3e-ink`. Reused matching, pixel-checked
+baselines from directional-detail.csv. The nine analytical tests passed.
+
+- On the 16-color Lores Sierra Lite chuck29 crop, the initial search
+  gained 0.16 S2 and cut edge MAE from 8.45 to 7.08 but raised dark
+  error from 3.14 to 45.82. There were only three qualifying pairs.
+  Require no increase in either edge or dark error for the extra
+  16-color fits. This restores the previous frame here and on Hires
+  grungy, where edge error increased by 0.001. Allow block means to
+  shift for these color fits. On Hires fantasy the crop gained 0.13 S2,
+  edge MAE fell from 9.42 to 8.82 and dark MAE from 8.29 to 7.37,
+  while block error rose from 0.71 to 1.08 and RGB MAE from 9.07 to 9.46.
+- Both 16-color ramps crops improved. Hires went from 45.97 to 48.00
+  and Lores Sierra Lite from 46.66 to 47.50 S2. Edge MAE fell from
+  7.34 to 4.94 in each, with excess contrast down from 4.27 to 2.47
+  and loss down from 3.07 to 2.47. This does not resolve the separate
+  32-color ramps issue.
+- Monochrome grungy gained 0.77 S2 in Lores and 1.01 in Hires. Lores
+  block error fell from 7.16 to 4.12 and strong-edge error from 194.68
+  to 183.45. The diagonal crack is more visible in the native preview,
+  along with a more regular checker. The 146 strong edges show less
+  lost contrast but more excess (+1.37 Lores, +7.93 Hires). All-pair
+  gradient error rose by 33.41 and 34.48 respectively. Monochrome
+  chuck29 and space3 tied, so the original brightness problem remains.
+- The CPC fantasy crop initially gained 3.72 S2 but a conspicuous
+  orange and cyan shift raised RGB MAE by 12.44. Require no increase
+  in mean absolute sRGB error for the CPC shortlist. This restored
+  the original crop and changed the selected inks on the digit fixture.
+  The full fantasy frame uses a different palette from the crop.
+- The final CPC fixture gained 0.49 S2. Strong-edge error fell from
+  61.70 to 56.40. On the brighter portion, digit error fell from 49.89
+  to 47.52, horizontal rules from 51.44 to 49.05, vertical rules from
+  49.98 to 46.67 and checks from 60.46 to 57.40. Dark rules improved
+  in both directions but dark digits worsened from 24.14 to 24.52 and
+  checks from 16.16 to 18.19. They remain hard to distinguish at native
+  size. All five Amiga digit previews were unchanged.
+- Recomputed every local metric from 96 saved previews. Eight crops
+  changed, all with higher S2 and lower edge error. Across all 48
+  the mean S2 change was +0.172, edge MAE −0.573, contrast loss −0.609
+  and excess +0.036. All-pair error rose 1.347, mostly on grungy.
+
+### Held-out quality
+
+[56 full frames](ink.csv) use the same eight test-suite images at each
+setting. Reuse the 24 matching 16-color baselines from directional.csv.
+The other pairs use the saved Release binary from the start of the pass.
+Compare the CLI's decoded native S2 at default geometry. After tightening
+the guards, reuse ties where the only change rejects more candidates.
+Recheck the affected improvements. Six wins, 50 ties, no losses to two
+decimals. Mean gain +0.187 including ties, median zero.
+
+| Setting | Wins / 8 | Mean ΔS2 | Largest ΔS2 |
+| --- | ---: | ---: | ---: |
+| Lores one plane, Floyd–Steinberg | 0 | 0 | 0 |
+| Hires one plane, Floyd–Steinberg | 0 | 0 | 0 |
+| Lores one plane, Atkinson | 0 | 0 | 0 |
+| Hires 16, Floyd–Steinberg | 0 | 0 | 0 |
+| Lores 16, Atkinson | 1 | +0.163 | +1.30 |
+| Lores 16, Sierra Lite | 3 | +0.490 | +3.24 |
+| Classic CPC Mode 1, Floyd–Steinberg | 2 | +0.654 | +3.09 |
+
+On 0331 the 16-color Lores score went from 27.98 to 29.28 with
+Atkinson and 30.73 to 33.97 with Sierra Lite. CPC Mode 1 went from
+−38.72 to −35.63 on 0331 and −41.06 to −38.92 on 0543. The plain
+one-plane improvements seen on some examples and crops did not extend
+to these held-out images.
+
+### Verification and scope
+
+- Release testing used the starting CLI and relinked builds with the
+  changed encoder objects. After a Ninja dependency-file warning and a
+  full rebuild, verified both modified objects byte for byte against
+  the final CMake CLI and API builds. All 67 focused CTests passed.
+  New score gates cover Atkinson monochrome grungy (−68.53 to −66.85),
+  Hires 16 fantasy (36.67 to 37.52) and CPC Mode 1 fantasy (−54.88 to
+  −51.63). The CPC photo result rose from −33.65 to −31.56.
+- Hardware replay in the suite includes 16 independent ILBM decodes,
+  covering monochrome, EHB, DPF, AGA 64–256, plain and Sliced HAM6/8,
+  plus separate default Strips replay for HAM6, DPF and EHB. All six
+  CPC and CPC Plus modes, SMS and Game Gear also passed their export
+  checks. Additionally replayed the four full examples just listed.
+  ILBM or raw CPC screen and ink bytes decoded to the same native pixels
+  as the previews. The API matched each of those frames.
+- Fifteen Asterix IFFs were byte-identical to the baseline, covering
+  mono none, Bayer, opt-checker, zero strength, zero clamp, mono and
+  Hires Sliced, Hires none, fixed and reserved colors, Lores 32,
+  AGA 64–256 and EHB. The one-plane Strips preview also matched.
+  The CLI declined IFF for Strips, so this comparison used PNG.
+  Raw screen and palette files matched on CPC Mode 2, CPC Mode 1
+  without dithering and CPC Plus Mode 1. Checked native CLI/API
+  parity with strength 0.67 and clamp 0.055 in five additional cases,
+  including Jarvis, Sierra Lite, Atkinson and Stucki.
+- The extra searches use the same diffusion eligibility checks. No
+  dispatch changes. The three affected paths are plain black and white,
+  plain 16-color Amiga and classic four-ink CPC. No Makena shootout
+  encode changed. Verified all 13 png2amiga entries against shootout.csv,
+  descending order of all 35 rows, both narrative comparisons and
+  preservation of the 22 external results. No duplicate timing runs.
+- The prior release passed the manifest check. Recomputed the asset
+  digests and checked the local comparison snapshots against 83500d3e
+  and 43114991. Live loopback requests on ports 4173 and 4174 were
+  blocked and the request for network access failed. The wrapper
+  rebuilds and checks both WASM variants and switches the local
+  previews after handoff. Verify the live manifests after the switch.
+- Inventory smoke on the final CMake binaries matched native CLI and
+  API pixels in all 135 survey.py cases on the 224×144 Asterix crop.
+  This includes HAM6/8, Sliced, Strips and the non-Amiga families.
+  It establishes parity only. Quality results here apply to the
+  measured indexed settings. Packed GBA replay also passed.
+
+### Cost and other kernels
+
+Alternated baseline and final Release executables after the test runs.
+Each time includes startup and one PNG encode of an unscaled crop.
+Median elapsed time across eight cases rose from 0.490 to 0.587 s.
+Median process CPU time rose from 0.580 to 0.693 s. These small groups
+give an indication of cost on this machine.
+
+| Cases | Median elapsed before → after (s) | Median CPU before → after (s) |
+| --- | ---: | ---: |
+| Three one-plane | 0.132 → 0.190 | 0.123 → 0.177 |
+| Three 16-color | 0.574 → 0.650 | 0.743 → 0.861 |
+| Two CPC Mode 1 | 5.081 → 5.308 | 15.019 → 15.387 |
+
+Hires 16 Jarvis on space3 gained from 40.80 to 41.11 S2, with edge
+MAE down from 15.55 to 11.82 and dark error from 7.47 to 6.38.
+Block and RGB errors each rose by about 0.02. Hires 16 Atkinson on
+grungy went from 80.45 to 80.53, with edge MAE down from 4.15 to
+4.06 but excess up from 1.77 to 1.88. The other six tied. These
+were one-plane Sierra Lite grungy, Jarvis photo and Stucki shooter,
+Lores 16 Stucki fantasy and CPC Atkinson chuck29 and Sierra Lite
+fantasy. The crops are saved alongside the other review files.
+
+### Next step
+
+- In regular 16-color output, test a joint fit of two nearby colors
+  against the residual across the first refit. Try preserving the
+  local mean at the same time. Check the Hires Asterix tie, fantasy
+  brightness drift and 32-color ramps separately. Revisit chroma
+  feedback on the AGA ties with a flat-region RGB check.
+- For one plane, test moving dots along rather than across source
+  contours in midtones. Measure checker energy separately in flat
+  and textured areas. Try choosing phase per region on grungy and
+  returning brightness only inside persistent dark or bright regions
+  on chuck29 and space3.
+- On classic CPC Mode 2 screen pairs by the reachable luma range of
+  their mixture on each 8×8 tile before ranking by proxy error. For
+  Mode 1 try grouping dark errors by source step size, so a reduction
+  on smooth gradients cannot hide extra noise in faint repeated checks.
+  Compare CPC Plus and the two-ink Thomson mode with the same fixture.
