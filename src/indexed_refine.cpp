@@ -428,7 +428,7 @@ bool select_patches(const dither::PrecomputedImage& image,
                     const dither::DitherResult& other,
                     std::size_t side,
                     bool favor_steps,
-                    bool protect_shadows = false) {
+                    bool protect_strokes = false) {
     std::array<float, 256> levels;
     std::array<int, 256> lumas;
     std::array<Color3f, 256> rgb;
@@ -436,20 +436,25 @@ bool select_patches(const dither::PrecomputedImage& image,
         const auto color = linear_to_srgb(palette[k]);
         levels[k] = luma_of(color);
         if constexpr (match_color) rgb[k] = color;
-        if (protect_shadows) lumas[k] = byte_luma(color);
+        if (protect_strokes) lumas[k] = byte_luma(color);
     }
     const auto w = image.width, h = image.height;
-    // Keep correctly oriented shadow strokes, including steps across
-    // patches. A neighbor outside this patch keeps its current index.
+    const bool small = palette.size() <= 16;
+    // On large palettes protect correctly oriented shadow strokes. With
+    // fewer inks, even a bright stroke can disappear into the background.
+    // Protect all tones there and keep flat steps from reversing as well.
+    // A neighbor outside this patch keeps its current index.
     auto loses_stroke = [&](std::size_t x, std::size_t y, std::size_t right, std::size_t bottom) {
         auto loses_step = [&](std::size_t i, std::size_t j, bool inside) {
             const auto a = byte_luma(image.image_s[i]);
             const auto b = byte_luma(image.image_s[j]);
-            if (std::max(a, b) >= 32 * 10000 || std::abs(a - b) < 4 * 10000) return false;
+            if (!small && std::max(a, b) >= 32 * 10000) return false;
+            if (std::abs(a - b) < 4 * 10000) return false;
             const int sign = a > b ? 1 : -1;
             const auto neighbor = inside ? other.indices[j] : frame.indices[j];
-            return sign * (lumas[frame.indices[i]] - lumas[frame.indices[j]]) > 0 &&
-                   sign * (lumas[other.indices[i]] - lumas[neighbor]) <= 0;
+            const int before = sign * (lumas[frame.indices[i]] - lumas[frame.indices[j]]);
+            const int after = sign * (lumas[other.indices[i]] - lumas[neighbor]);
+            return (before > 0 && after <= 0) || (small && before == 0 && after < 0);
         };
         for (auto row = y; row < bottom; ++row) {
             for (auto col = x; col < right; ++col) {
@@ -512,7 +517,28 @@ bool select_patches(const dither::PrecomputedImage& image,
             const auto [old_cost, old_tone] = cost(frame);
             const auto [new_cost, new_tone] = cost(other);
             if (new_cost >= old_cost || new_tone > old_tone) continue;
-            if (protect_shadows && loses_stroke(x, y, right, bottom)) continue;
+            // A single changed dot contributes to up to four overlapping
+            // 2x2 windows. Account for the current mix of all their inks.
+            if (match_color && protect_strokes && small && side == 1) {
+                const auto i = y * w + x;
+                const auto change = rgb[other.indices[i]] - rgb[frame.indices[i]];
+                auto residual = [&](std::size_t j) {
+                    return rgb[frame.indices[j]] - image.image_s[j];
+                };
+                float delta = 0;
+                for (auto row = y ? y - 1 : y; row <= y && row + 1 < h; ++row) {
+                    for (auto col = x ? x - 1 : x; col <= x && col + 1 < w; ++col) {
+                        const auto j = row * w + col;
+                        const auto sum = residual(j) + residual(j + 1) +
+                                         residual(j + w) + residual(j + w + 1);
+                        const auto after = sum + change;
+                        delta += fma_dist_sq(after.r, after.g, after.b) -
+                                 fma_dist_sq(sum.r, sum.g, sum.b);
+                    }
+                }
+                if (delta >= 0) continue;
+            }
+            if (protect_strokes && loses_stroke(x, y, right, bottom)) continue;
             for (auto row = y; row < bottom; ++row)
                 std::copy_n(other.indices.data() + row * w + x,
                             right - x,
@@ -866,6 +892,7 @@ void refine_regular(const Image& source,
         stroke(0.85f, 512, 1.5f, 0.15f);
         refine_patches(Patches::luma);
         refine_patches(Patches::color);
+        refine_patches(Patches::nested);
         return;
     }
 
@@ -1182,5 +1209,8 @@ void refine_regular(const Image& source,
         refine_patches(kind);
         if (n <= 16 && best > before) fit_channels();
     }
+    // Leave the inks fixed after checking stroke direction. Another
+    // channel fit could reverse the ordering of two nearby levels.
+    if (n <= 16) refine_patches(Patches::nested);
 }
 }  // namespace png2amiga::palette_pairs

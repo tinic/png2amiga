@@ -19,13 +19,14 @@ def check(cli):
         preview = Path(tmp) / "preview.png"
         Image.fromarray(source).save(path)
 
-        def render(mode, depth):
-            score = encode(cli, path, preview, ["--mode", mode, "--depth", str(depth), "--no-scale"])
+        def render(mode, depth, *flags):
+            score = encode(cli, path, preview, ["--mode", mode, "--depth", str(depth),
+                                                "--no-scale", *flags])
             with Image.open(preview) as image:
                 decoded = native(np.array(image.convert("RGB")), *source.shape[:2])
             errors = metrics(source, decoded)
             regions = region_errors(decoded)
-            print(mode, depth, score, errors, regions)
+            print(mode, depth, *flags, score, errors, regions)
             return score["s2"], errors, regions, region_contrast(decoded)
 
         # Fixed black and white. Before patch selection S2 was -56.17,
@@ -43,22 +44,44 @@ def check(cli):
                 or regions["checker"] > 39.5):
             raise AssertionError("Four-color palette refit lost detail")
 
+        # Sierra Lite previously scored 7.59 with 11.64 return and
+        # 43.98% of midtone checker steps in the right direction.
+        s2, errors, regions, contrast = render("lores", 2, "--dither", "sierra-lite")
+        if (s2 < 7.7 or errors["edge_return"] > 11.56 or errors["loss"] > 22.05
+                or contrast["checker"]["correct_fraction"] < 0.443
+                or contrast["digits"]["reversed_fraction"] > 0.022
+                or regions["dark_horizontal"] > 7.07):
+            raise AssertionError("Sierra Lite lost checker or lettering detail")
+
         # Before the channel sweep S2 was 41.53, with 18.25 strong-edge
         # error, 6.83 dark-pair error and 16.61 checker error.
-        s2, errors, regions, _ = render("lores", 3)
+        s2, errors, regions, contrast = render("lores", 3)
         if (s2 < 42.5 or errors["edge_mae"] > 18 or errors["dark_mae"] > 6.75
                 or errors["block_mae"] > 1.81 or regions["digits"] > 14.6
                 or regions["checker"] > 16.5 or regions["horizontal"] > 15.1
                 or regions["vertical"] > 13.9):
             raise AssertionError("Eight-color channel fit lost detail")
 
-        # The previous Hires fit flattened 58.5% of the dark digit steps.
+        # Before nested selection 61.50% of digit strokes and 21.58%
+        # of dark digit strokes had the correct direction. Checking
+        # only shadows dropped the first fraction to 61.43%.
+        if (s2 < 44.5 or errors["edge_return"] > 4.72 or errors["loss"] > 10.9
+                or contrast["digits"]["correct_fraction"] < 0.619
+                or contrast["dark_digits"]["correct_fraction"] < 0.22
+                or contrast["dark_digits"]["reversed_fraction"] > 0
+                or contrast["vertical"]["correct_fraction"] < 0.624
+                or contrast["checker"]["correct_fraction"] < 0.614):
+            raise AssertionError("Eight-color diffusion flattened or reversed strokes")
+
+        # Before nested selection 52.8% of dark digit steps were flat
+        # and only 33.7% of dark checker steps had the correct sign.
         s2, errors, regions, contrast = render("hires", 4)
         dark = contrast["dark_digits"]
-        if (s2 < 60.7 or errors["edge_mae"] > 8.2 or errors["dark_mae"] > 5.1
-                or errors["edge_return"] > 2.6 or errors["seam_mae"] > 6.4
-                or regions["horizontal"] > 7 or regions["vertical"] > 6.5
-                or regions["checker"] > 7.2 or dark["flat_fraction"] > 0.56
+        if (s2 < 61.02 or errors["edge_mae"] > 7.98 or errors["dark_mae"] > 4.85
+                or errors["edge_return"] > 2.31 or errors["seam_mae"] > 5.9
+                or regions["horizontal"] > 6.4 or regions["vertical"] > 6
+                or regions["checker"] > 6.8 or dark["flat_fraction"] > 0.522
+                or contrast["dark_checker"]["correct_fraction"] < 0.355
                 or abs(dark["decoded"] - dark["source"]) > 0.4):
             raise AssertionError("Hires diffusion lost fine strokes")
 
