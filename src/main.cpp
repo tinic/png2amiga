@@ -10897,6 +10897,10 @@ int run_main(int argc, char* argv[]) {
                 cand_pal.push_back(pal.colors[i]);
                 cand_to_full.push_back(static_cast<std::uint8_t>(i));
             }
+            if (cand_pal.empty()) {
+                std::println(stderr, "No usable palette entries");
+                return 1;
+            }
             std::span<const Color3f> dither_span{cand_pal.data(), cand_pal.size()};
             dither_result = dither::apply(*image, dither_span, dith);
             for (auto& idx : dither_result.indices)

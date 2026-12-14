@@ -2,6 +2,7 @@
 #include <cstdint>
 #include <limits>
 #include <optional>
+#include <unordered_map>
 
 namespace png2amiga::palette_pairs {
 namespace {
@@ -116,6 +117,40 @@ bool exchange(std::vector<Sample>& points,
     pal[replace] = chosen;
     if (ehb) pal[replace + n] = palette::half_brite(chosen);
     return true;
+}
+
+// Six-bit snapping can leave many unused DAC slots. Rank missing
+// colors by the accumulated sRGB error of pixels rounding to each one.
+bool fill_vga(const Image& source,
+              const dither::PrecomputedImage& image,
+              const dither::DitherResult& frame,
+              const std::vector<bool>& locked,
+              std::vector<Color3f>& pal) {
+    std::array<bool, 256> used{};
+    for (auto k : frame.indices) used[k] = true;
+    std::vector<std::size_t> free_slots;
+    std::array<Color3f, 256> rgb;
+    for (std::size_t k = 0; k < pal.size(); ++k) {
+        if (!used[k] && !(k < locked.size() && locked[k])) free_slots.push_back(k);
+        rgb[k] = linear_to_srgb(pal[k]);
+    }
+    if (free_slots.empty()) return false;
+
+    std::unordered_map<std::uint32_t, float> loss;
+    for (std::size_t i = 0; i < frame.indices.size(); ++i) {
+        const auto delta = image.image_s[i] - rgb[frame.indices[i]];
+        loss[palette::linear_to_vga(source.pixels()[i])] += fma_dist_sq(delta.r, delta.g, delta.b);
+    }
+    for (auto c : pal) loss.erase(palette::linear_to_vga(c));
+    std::vector<std::pair<float, std::uint32_t>> ranked;
+    for (auto [code, error] : loss) ranked.emplace_back(-error, code);
+    const auto count = std::min(ranked.size(), free_slots.size());
+    // Sort ties by DAC code, independently of hash iteration order.
+    std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(count),
+                      ranked.end());
+    for (std::size_t i = 0; i < count; ++i)
+        pal[free_slots[i]] = palette::vga_to_linear(ranked[i].second);
+    return count > 0;
 }
 
 // Split the register with the largest accumulated luma error into two
@@ -403,7 +438,7 @@ void refine_regular(const Image& source,
     auto test = [&](const std::vector<Color3f>& pal, dither::DitherResult r, bool guard = false) {
         auto score = score_indexed(ref, pal, r.indices);
         if (score > best + 0.001f) {
-            // Compare Atari and MSX2 against the original fit throughout.
+            // Guarded searches compare against the original fit throughout.
             // On Amiga, anchor each additional search to the prior result.
             if (guard_all) {
                 if (!detail_error(precomputed, pal, r).preserves(*detail_limit)) return;
@@ -618,7 +653,17 @@ void refine_regular(const Image& source,
     }
     if (large) {
         // The residual-bin exchange below is for at most 32 registers.
+        // Build the refill from the original assignments, before the
+        // alternative pickers change which slots are free.
+        auto filled = colors;
+        const bool refill = grid.code == kVga.code &&
+                            fill_vga(source, precomputed, output, locked, filled);
         refine_decisions();
+        if (refill) {
+            for (Decision pick : {Decision{3, 1}, Decision{3, 1.4f, 0, 1, true},
+                                  Decision{3, 1.4f, 0, 0.5f, true}})
+                test(filled, diffuse(precomputed, filled, settings, 0, 1, false, 1, false, pick));
+        }
         fit_channels();
         return;
     }

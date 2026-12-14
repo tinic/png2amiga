@@ -227,6 +227,7 @@ int main(int argc, char** argv) {
             opts.refine_iterations = std::atoi(std::string(next(a)).c_str());
             refine_set = true;
         }
+        else if (a == "--palette") opts.palette_data = read_file(std::string(next(a)));
         else if (a == "--palette-diversity") {
             opts.palette_diversity = std::atoi(std::string(next(a)).c_str());
             diversity_set = true;

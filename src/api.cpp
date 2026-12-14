@@ -2036,12 +2036,24 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
     // 8bpp indices + 256 entries of 18-bit DAC palette. For Mode X / Mode Y
     // raw_frame holds the 4 column-interleaved planes back-to-back; for
     // Mode 13h it's the straight row-major byte array.
-    if (amiga::is_vga(mode) && amiga::is_chunky(mode)) {
+    // Supplied DAC palettes use the shared fixed-palette path below.
+    if (amiga::is_vga(mode) && amiga::is_chunky(mode) && !has_user_palette(options)) {
         if (has_transparency) {
             for (std::size_t i = 0; i < tmask.size(); ++i)
                 if (tmask[i]) image->pixels()[i] = Color3f{0, 0, 0};
         }
         auto max_colors = std::size_t{1} << depth;  // 256 for chunky VGA
+        if (auto v = palette_locks::validate_locks(options.locks, max_colors); !v)
+            return std::unexpected{v.error()};
+        if (auto v = palette_locks::validate_pins(options.pins,
+                                                  options.locks,
+                                                  options.reserves,
+                                                  max_colors,
+                                                  image->width(),
+                                                  image->height(),
+                                                  options.lock_color0);
+            !v)
+            return std::unexpected{v.error()};
         // Reserve / lock plumbing — mirror the std-lores pattern
         // (quant_counts_for_assemble + two_pass_quantize +
         // assemble_with_reserves) so reserved DAC entries are pinned at
@@ -2120,7 +2132,14 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                     /*concurrent=*/true);
                 palette_pairs::refine(
                     *image, pal.colors, dith_result, dith, assembled.locked, palette_pairs::kVga);
+                palette_pairs::finish_plain(
+                    *image, pal.colors, dith_result, dith, assembled.locked, chipset, mode);
             }
+        }
+        if (!options.pins.empty()) {
+            auto pinned = palette_locks::apply_pins(
+                pal, dith_result.indices, assembled.locked, options.pins, image->width(), image->height());
+            if (!pinned) return std::unexpected{pinned.error()};
         }
         // Reseat `quantized` so the rest of the block can keep using
         // its name without further surgery.
@@ -5644,6 +5663,14 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                 locked_mask[idx] = true;
             }
         }
+        if (amiga::is_vga(mode)) {
+            for (const auto& r : effective_reserves) {
+                auto idx = static_cast<std::size_t>(r.index);
+                if (idx < pal.colors.size())
+                    pal.colors[idx] = palette_locks::to_color(
+                        LockSpec{r.index, r.r, r.g, r.b}, chipset, mode);
+            }
+        }
     } else if (mode == amiga::Mode::ega_320 || mode == amiga::Mode::ega_640) {
         // Same fix as main.cpp: palette order must be kCgaHw exactly so
         // bitplane index i = kCga IRGB index i; assemble_locked_palette
@@ -5789,6 +5816,8 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
             cand_pal.push_back(pal.colors[i]);
             cand_to_full.push_back(static_cast<std::uint8_t>(i));
         }
+        if (cand_pal.empty())
+            return std::unexpected{Error{ErrorCode::invalid_depth, "No usable palette entries"}};
         std::span<const Color3f> dither_span{cand_pal.data(), cand_pal.size()};
         dither_result = dither::apply(*image, dither_span, dith);
         for (auto& idx : dither_result.indices)
@@ -5815,7 +5844,8 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
     // DPF is also skipped here because the expansion below shifts the
     // palette into the upper registers; sorting first then expanding
     // would mis-align lock indices vs the shifted palette layout.
-    if (!amiga::is_ham(mode) && !use_dpf) {
+    // Keep the supplied VGA DAC order, including short palettes.
+    if (!amiga::is_ham(mode) && !use_dpf && !amiga::is_vga(mode)) {
         palette_locks::sort_by_brightness(
             pal.colors, locked_mask, dither_result.indices, pal.colors.size());
         pal_span = std::span<const Color3f>(pal.colors);
@@ -5868,6 +5898,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
     result.planes = *std::move(planes);
     result.palette = std::move(used_palette);
     result.indices = std::move(dither_result.indices);
+    if (mode == amiga::Mode::vga_13h) result.raw_frame = result.indices;
     result.mode = mode;
     result.hires = compound_hires || amiga::get_mode_params(mode).is_hires;
     result.interlace = options.interlace;

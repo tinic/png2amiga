@@ -107,7 +107,7 @@ inline constexpr Grid kOcs{grids::snap_ocs, grids::code_ocs, 1.f / 15};
 inline constexpr Grid kAga{grids::snap_aga, grids::code_aga, 1.f / 255};
 inline constexpr Grid kThomson{grids::snap_thomson, thomson_code};
 inline constexpr Grid kStf{grids::snap_stf, grids::code_stf, 1.f / 7};
-inline constexpr Grid kVga{grids::snap_vga, grids::code_vga};
+inline constexpr Grid kVga{grids::snap_vga, grids::code_vga, 1.f / 63};
 inline constexpr Grid kEga{grids::snap_ega, grids::code_ega};
 inline constexpr Grid kBgr555{grids::snap_bgr555, grids::code_bgr555};
 // The grid snap_palette / snap_to_chipset use for a plain-mode palette.
@@ -127,7 +127,8 @@ inline void finish_plain(const Image& source,
                          amiga::Mode mode) {
     if (amiga::is_amiga(mode))
         refine_regular(source, colors, output, settings, locked, grid_for(chipset, mode));
-    else if (amiga::is_atari(mode) && !amiga::is_atari_hi(mode) && chipset == amiga::Chipset::ocs)
+    else if (amiga::is_vga(mode) ||
+             (amiga::is_atari(mode) && !amiga::is_atari_hi(mode) && chipset == amiga::Chipset::ocs))
         refine_regular(source, colors, output, settings, locked, grid_for(chipset, mode),
                        RegularSearch::guarded);
 }

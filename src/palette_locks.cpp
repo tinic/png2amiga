@@ -27,6 +27,9 @@ Color3f to_color(const LockSpec& lock, amiga::Chipset chipset, amiga::Mode mode)
     if (amiga::is_stf(mode)) {
         return palette::quantize_to_stf(c);
     }
+    if (amiga::is_vga(mode)) {
+        return palette::quantize_to_vga(c);
+    }
     // GBA Mode 4 stores a 256-entry BGR555 palette — snap lock / reserve
     // colors onto the 5-bit-per-channel grid the hardware actually holds.
     if (amiga::is_gba(mode)) {

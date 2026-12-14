@@ -1704,3 +1704,244 @@ unaffected png2amiga rows and all 22 external rows.
   For Sliced and Strips, test a fixed-pattern color change across
   the actual lifetime of a register, starting with the Lores Asterix
   and EHB space3 edge regressions. Include Copper replay.
+
+## 2026-12-14 · VGA planar and chunky indexed output
+
+Start from 09edd7ad (encoder 67891e48). The previous wrapper verified
+the web assets and origin/main. The worktree and wrapper input list
+were clean. Reuse the HAM6 Strips follow-up at 320 pixels, Atkinson
+and default swaps. Between 360bb4af and abe87528, web fantasy.jpg
+went from 79.25 to 79.67 and photo.jpg from 66.99 to 67.22 S2.
+
+### Inspection and baseline replay
+
+- VGA 10h and 12h pass their RGB666 palettes through the plain
+  preview renderer. With the default chipset this rounds them again
+  to Amiga RGB444. Mode 13h looks up the final colors directly.
+  Planar locks and reserves also go through the OCS quantizer
+  before DAC conversion. Test these separately from automatic fits.
+- Decode the four contiguous planes of a 640×350 or 640×480 raw file
+  in order from bit zero, high pixel bit first in each byte. For
+  320×200 Mode 13h read one index per pixel. Validate the length and
+  the 16 or 256 six-bit DAC triples, expanding each channel by
+  copying the top two bits to the bottom of the byte.
+- On the 10h digits fixture 223,973 of 224,000 baseline preview pixels
+  differed from the exported image. The preview reported 47.51 S2.
+  The file scored 54.90. Compare decoded files on both sides using
+  the same baseline --score-vs so the preview fix gets no credit.
+
+### Experiment
+
+Test the guarded automatic palette search on the six-bit grid. Start
+with the existing joint and pair fits. For planar output try residual
+exchanges and alternative ways of diffusing luma and chroma. For
+chunky output try splitting a high-error register and merging a cheap
+pair. Both compare lightness and feedback variants, then try one DAC
+step in either direction per channel with the winning indices fixed.
+Require a decoded S2 improvement over 0.001 and protect strong steps,
+near-black pairs and local tone. Use only the five regular diffusion
+kernels with positive strength and clamp. Keep the mask of fixed slots.
+
+The baseline replay differed from the reported S2 by +1.26 to
++27.97 on the 21 planar cases, including other kernels. The ten chunky
+comparisons agreed within 0.01. Pipeline inspection explains the
+difference. Depth eight selects the AGA fallback so its locked colors
+avoid OCS rounding. Its final DAC snap still occurs after deduplication.
+On both planar locked ramps 36 of 45 channel values differed from the
+requested DAC values. The reserved #0c799a became (4,29,38) instead of
+(3,30,38). Snap to VGA before palette assembly for all three modes.
+
+### Spare register trial
+
+Count distinct indices in the baseline 13h files. The digit target
+used 72 slots, chuck29 113, grungy 21 and ramps 57. Shooter used
+all 256. Test filling unused, unlocked slots in one pass. Group
+source pixels by nearest DAC code and sum squared sRGB error against
+the current assignments. Skip represented colors and sort by decreasing
+loss, breaking ties by increasing code. Compare fresh diffusion on
+this palette with the unchanged frame.
+
+In a development driver starting from the exported baseline palette
+and indices, compare the default picker, three OKLab feedback gains
+and three separate lightness gains using the opsin approximation.
+The best eligible candidates raised grungy from 83.65 to 94.80,
+ramps from 79.74 to 89.51, chuck29 from 84.23 to 88.22 and fantasy
+from 82.13 to 85.29. All seven alternatives on digits would have
+improved S2 (up to 89.97 from 86.14) but failed the detail checks.
+Do not weaken the checks. Keep the weighted OKLab picker at unity
+feedback and the separate lightness picker with gains 1 and 0.5.
+Test these after the other decision rules, using the original unused
+slots, before the final channel moves.
+
+### Explicit settings
+
+Code inspection found two issues specific to the separate 13h API
+branch. It quantized even when supplied a palette and missed the
+post-dither pins. Route supplied palettes through the common path,
+keep VGA DAC order, apply reserve colors and retain chunky indices
+for export. Validate automatic locks and pins and apply pins after
+the search. Reject an empty candidate set after reserved slots and
+transparency are excluded. Test a five-color supplied palette, a lock,
+a reserve and a pin against both interfaces.
+
+The local native-size source and replay PNGs are in
+`build/encoding-quality/09edd7ad-vga`. Use --no-scale on a centered
+crop, reflecting on the right and bottom if smaller than the screen.
+Use photo.jpg and the PNG examples. Reflect the unscaled digits
+fixture from its top left. Use the same lossless source PNG for both
+builds, the score reference and details.py. The 350-line case has
+a partial last block row. The encoder guard includes those six lines
+weighted by area and details.py counts complete 8×8 blocks only.
+
+### Detail observations
+
+On the unreflected 224×144 portion of the digit target, measure
+horizontal and vertical luma differences within the regions in
+detail_fixture.py. These include weak steps which fall outside the
+strong-edge test.
+
+| Mode | Digits | Horizontal line | Vertical lines | Checker | Dark digits |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10h | 7.31 → 7.09 | 4.55 → 4.74 | 6.56 → 6.32 | 10.19 → 10.01 | 4.25 → 4.22 |
+| 12h | 8.16 → 8.14 | 6.01 → 5.96 | 8.30 → 8.22 | 11.04 → 11.02 | 4.22 → 4.22 |
+| 13h | 3.25 → 2.81 | 3.19 → 2.63 | 2.33 → 2.07 | 3.95 → 3.70 | 1.71 → 1.77 |
+
+Dark checker error on 10h increased from 5.76 to 5.97. On 13h dark
+horizontal strokes also suffered a small increase from 1.79 to 1.84.
+Aggregate dark error can conceal individual regions with worse
+legibility. Looking at the native 13h images, the bottom bands of
+the fixture are still hard to read. Asterix has a subtle change in
+the stipple on the face. Its 13h RGB MAE rose by 0.59 even as edge
+and shadow errors fell.
+
+### Measured quality
+
+[31 decoded file pairs](vga-detail.csv) compare the 09edd7ad Release
+binary with the trial. The s2 columns come from replay. The reported
+columns retain the CLI preview scores for comparison. All trial
+scores agree with replay to 0.01. Each mode used Floyd–Steinberg
+(fs) on nine inputs. Four more runs used Atkinson on 10h Asterix,
+Sierra Lite on 10h digits, Jarvis on 12h space3 and Stucki on 13h
+shooter. No other dither overrides. These are native screen sizes,
+with no simulated CRT or pixel aspect correction in the scores.
+
+| Mode | Wins / cases | Mean ΔS2 | Δ edge MAE | Δ loss | Δ excess | Δ dark MAE | Δ block MAE | Δ RGB MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 10h | 8 / 9 | +1.338 | −0.773 | −0.296 | −0.477 | −0.307 | −0.144 | +0.315 |
+| 12h | 8 / 9 | +1.379 | −1.229 | −1.110 | −0.119 | −2.309 | −0.091 | +0.067 |
+| 13h | 9 / 9 | +4.298 | −0.727 | −0.371 | −0.356 | −0.174 | −0.026 | −0.069 |
+| Other kernels | 4 / 4 | +1.843 | −0.128 | −0.055 | −0.072 | −0.533 | −0.171 | −0.128 |
+
+- Mean gain was 2.274 S2, with 29 wins and two ties on planar
+  chuck29. No aggregate strong-edge, dark-pair or block-mean error
+  increased. Dark means exclude crops without dark pairs. Take care
+  with 12h grungy. It has only five such pairs and accounts for
+  most of the apparent dark improvement at that resolution.
+- Three increases each in contrast loss and excess, at most 0.014
+  and 0.061 respectively. The largest increase in excess was on
+  12h grungy, where loss fell from 3.50 to 3.08. Excess includes
+  dither noise and does not establish ringing by itself.
+- All-pair step error rose on three images. On 10h and 12h ramps
+  it rose by 0.95 and 0.77 even though the strong steps improved.
+  RGB MAE rose on 13 images, most on 10h fantasy (+0.98). In
+  contrast, 13h ramps went from 79.74 to 90.92 S2, dark-pair error
+  fell from 0.283 to 0.093 and strong steps stayed exact.
+
+### Isolating the refill
+
+Link the same trial without the spare-slot candidate and replay four
+13h files. With the rest of the guarded search and channel moves in
+place, the refill increased S2 from 80.22 to 90.92 on ramps, 85.84
+to 95.27 on grungy, 87.29 to 89.13 on chuck29 and 84.60 to 86.26
+on fantasy. The blue bands of the ramp and gray surface of grungy
+have less speckle. On chuck29 the number of indices in use went
+from 112 to 255. Shadow error rose from 1.76 without the refill to
+2.12 with it, still below the original 2.42. Keep the improvement
+against the released baseline. In future try ranking missing DAC
+colors within the shadow and highlight groups separately.
+
+### Verification
+
+- Nine analytical tests of the metrics passed. Rechecked all 62
+  decoded PNGs against the CSV. The independent VGA decoder replayed
+  hand-built ascending indices in all three layouts and rejected short
+  files, extra bytes and out-of-range channels. The trial reproduced
+  the locked ramps and their reserve values exactly.
+- The trial matched 12 baseline VGA raw files byte for byte. These
+  cover none, opt-checker, Bayer, zero strength, zero clamp, a
+  supplied palette and reserves. Replayed all seven planar bypasses
+  against the corrected preview. Also checked identical outputs for
+  monochrome, 16-color Hires, AGA at 64/128/256, EHB, HAM6/8,
+  Lores Sliced and Strips, STF Medium, SCREEN 5 and EGA Hi.
+- All 135 survey.py CLI/API paths matched on the final binaries
+  using the 224×144 Asterix crop. This is preview smoke coverage
+  across the mode inventory, including Sliced, Strips and HAM6/8.
+  The measured gains above apply only to the decoded VGA files.
+- On the final native builds all 57 focused CTests passed. These
+  include the three [VGA replay tests](check_vga.py), the quality
+  floors for digits and 13h ramps, 16 Amiga ILBM replays (including
+  HAM6/8 and Sliced) and default Strips replays for DPF, EHB and HAM6.
+  The Amiga checks here are regression and export coverage.
+- All three modes passed additional API ramp tests. Compared the
+  API render to the CLI raw replay on Asterix with a locked slot,
+  0.67 strength, 0.055 clamp and Sierra Lite, Jarvis or Stucki
+  respectively. Every pixel matched. Also checked a short supplied
+  palette, including its DAC order, chunky indices and pin. Both
+  interfaces rejected a short palette with all entries reserved.
+- No Makena shootout path changed. Reused all external metrics and
+  the 13 png2amiga rows. Verified all 35 README rows in descending S2
+  order and both narrative comparisons against the table. No duplicate
+  IFF timing or shootout run.
+- Both local comparison snapshots (09edd7ad and 6c8eee86) matched
+  their committed manifests and recomputed asset hashes. Loopback was
+  blocked and the approval request failed, so the live sites could
+  not be checked. The wrapper updates ports 4173 and 4174 after the
+  WASM builds, smoke tests, manifest verification and push. The prior
+  SIMD binary was 3,629,867 bytes.
+
+### Cost and reproducibility
+
+The first build recovered a truncated Ninja dependency file. While
+the API target compiled, linked a trial CLI with the Release link
+command and the updated indexed_refine object. That object was byte
+identical to the final CMake object. The later API palette and pin
+handling and empty-candidate checks do not affect these opaque
+automatic encodes. Rebuilt both targets after those edits.
+
+On the final CLI, time the following four pairs in alternating order,
+including startup and writing the raw file. Both sides of each pair
+matched the corresponding benchmark bytes exactly. Median child CPU
+time rose from 2.39 to 9.35 seconds. Other tests ran concurrently.
+The full 30 pairs with both wall times recorded during compilation
+had medians of 7.66 and 17.03 seconds. Load differed between builds.
+
+| Screen and source | Baseline CPU (s) | Trial CPU (s) |
+| --- | ---: | ---: |
+| 10h Asterix | 3.06 | 7.37 |
+| 12h space3 | 4.67 | 13.29 |
+| 13h chuck29 | 1.72 | 11.33 |
+| 13h ramps | 1.00 | 5.20 |
+
+### Next experiments
+
+- Start with the AGA 256-color digit fixture. The cached channel-fit
+  crops have 63, 127 and 191 distinct displayed colors at depths
+  6, 7 and 8. Asterix and space3 use all colors at each depth.
+  Inspect the actual indices and locks before assuming an unused
+  color is a free slot. Test spare-slot filling on the grid of
+  byte RGB values, including a separate ranking on weak dark steps.
+  Compare against the finished channel fit to keep its wins eligible.
+- For fully occupied 64–256 color palettes, rank several low-cost
+  merges at once, penalizing pairs that occur on opposite sides of
+  a thin stroke. Test a batch of 2–4 replacements from the residual
+  ranking on VGA shooter and the full AGA cases. For 4-color STF
+  Medium try the neighboring RGB333 replacements proposed above.
+- For the planar ramps and OCS 32-color ramps, distinguish high
+  frequency noise in flat bands from lost contrast at the steps.
+  Try reducing only the component of feedback that would reverse
+  a weak source gradient. Test both directions on mirrored bands,
+  two-color output and the dark text fixture before generalizing.
+- Rotate to GBA Mode 4 next for a non-Amiga replay. Count duplicated
+  BGR555 words and unused slots after the existing joint fit. Keep
+  the Mode 3 and 5 direct-color results separate. The Sliced Lores
+  Asterix and EHB space3 lifetime fits still need Copper replay.
