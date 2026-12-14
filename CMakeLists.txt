@@ -2367,6 +2367,9 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_equiv_chk} --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg
             -- --mode hires --depth 8 --chipset aga --dither opt-checker)
 
+    add_test(NAME "ham6-diffusion-quality"
+        COMMAND $<TARGET_FILE:api_pipeline_smoke> --check-ham-quality)
+
     add_test(NAME "ham6-beam-held-colors"
         COMMAND $<TARGET_FILE:api_pipeline_smoke> --check-ham-beam)
 
@@ -2958,6 +2961,15 @@ sys.exit(0 if ok else 1)")
     _add_score_test(hires         out.iff 23.8 --mode hires --depth 4)
     _add_score_test(ehb           out.iff 53.3 --mode ehb)
     _add_score_test(ham6          out.iff 71.4 --mode ham6)
+    # This dark scene benefits from the softened diffusion target.
+    add_test(NAME "output-score-ham6-dark"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png --out out.iff --score-min 60.0
+            -- --mode ham6 --width 320)
+    add_test(NAME "output-score-ham6-best-not-below-plain"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png --out out.iff
+            --score-min 0 --not-below-without best -- --mode ham6 --width 96 --best)
     _add_score_test(ham8          out.iff 83.9 --mode ham8 --chipset aga)
     _add_score_test(lores-sliced  out.iff 54.2 --mode lores --sliced)
     _add_score_test(ehb-sliced    out.iff 62.0 --mode ehb --sliced)
@@ -3140,7 +3152,7 @@ sys.exit(0 if ok else 1)")
                 ${_wait_options} -- ${_wait_args})
     endforeach()
 
-    foreach(_case IN ITEMS "aga" "ocs" "dpf" "dpf-sliced")
+    foreach(_case IN ITEMS "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best")
         add_test(NAME "amiga-export-replay-${_case}"
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_amiga_export_replay.py
                 --cli $<TARGET_FILE:png2amiga> --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg

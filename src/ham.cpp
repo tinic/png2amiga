@@ -6,8 +6,10 @@
 #include "pipeline.hpp"
 #include "quantize.hpp"
 #include "quantize_metal.hpp"
+#include "ssimulacra2.hpp"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -1659,16 +1661,29 @@ ScanlineResult encode_scanline_greedy(std::span<const Color3f> target_row,
 }
 
 // ---------------------------------------------------------------------------
-// Decode a HAM value back to the output sRGB color (used by dithered encoder)
-// ---------------------------------------------------------------------------
-// Generic HAM encoder (works for any depth 4-8)
-// ---------------------------------------------------------------------------
+// Plain HAM6 can use a different target for the beam while still diffusing
+// the full quantization residual. The default retains the original bit grid.
+enum class TargetGrid { high_bits, nearest, oklab };
+
+struct DiffusionTarget {
+    TargetGrid grid = TargetGrid::high_bits;
+    float source_weight = 0.0f;
+};
+
+Color3f nearest_ocs_channels(Color3f adjusted) {
+    auto snap = [](std::uint8_t v) {
+        return static_cast<std::uint8_t>(((v + 8) / 17) * 17);
+    };
+    auto c = linear_to_srgb8(adjusted);
+    return srgb8_to_linear({snap(c.r), snap(c.g), snap(c.b)});
+}
 
 Result<HamResult> encode_ham_generic(const Image& image,
                                      std::size_t num_base_colors,
                                      std::size_t num_bitplanes,
                                      amiga::Chipset chipset,
-                                     const HamOptions& opts) {
+                                     const HamOptions& opts,
+                                     DiffusionTarget target_grid = {}) {
 
     auto w = image.width();
     auto h = image.height();
@@ -1868,124 +1883,87 @@ Result<HamResult> encode_ham_generic(const Image& image,
             threads.clear();
         }
         total_error += static_cast<float>(atomic_err.load());
-    } else if (use_error_diffusion) {
-        // Error diffusion for HAM: pre-dither the image from full precision
-        // to chipset color depth (OCS 12-bit / STF 9-bit), then encode HAM
-        // on the pre-dithered image without further dithering.
-        // This matches abc's approach: error diffusion smooths the color
-        // quantization step, not the HAM encoding itself. Trying to diffuse
-        // during HAM encoding causes horizontal banding because HAM's
-        // sequential pixel dependency conflicts with error propagation.
-        Image dithered_image(w, h);
-
-        dither::Settings d_settings{
-            .method = opts.dither_method,
-            .strength = opts.dither_strength,
-            .error_clamp = opts.error_clamp,
-            .serpentine = true,
-        };
-        dither::diffuse_raw_buffer(
-            image,
-            d_settings,
-            [&](const OKLab& target, std::size_t x, std::size_t y) -> dither::PickResult {
-                auto adjusted = color_space::oklab_to_linear(target);
-                adjusted.r = std::clamp(adjusted.r, 0.0f, 1.0f);
-                adjusted.g = std::clamp(adjusted.g, 0.0f, 1.0f);
-                adjusted.b = std::clamp(adjusted.b, 0.0f, 1.0f);
-
-                // Quantize to HAM MODIFY precision (4 bits for HAM6,
-                // 6 for HAM8). Snapping to the actual MODIFY grid is
-                // what gives the ditherer something to diffuse — the
-                // earlier OCS-only quantization no-op'd on AGA.
-                auto srgb_adj = linear_to_srgb8(adjusted);
-                srgb_adj.r = expand_to_8bit(reduce_to_bits(srgb_adj.r, data_bits), data_bits);
-                srgb_adj.g = expand_to_8bit(reduce_to_bits(srgb_adj.g, data_bits), data_bits);
-                srgb_adj.b = expand_to_8bit(reduce_to_bits(srgb_adj.b, data_bits), data_bits);
-                auto quantized = srgb8_to_linear(srgb_adj);
-                dithered_image[x, y] = quantized;
-                return {color_space::linear_to_oklab(quantized), 0.5f};
-            });
-
-        // Now encode HAM on the pre-dithered image (no further dithering).
-        // Parallelized the same way as the non-dithered path.
-        std::atomic<std::size_t> next_y_ed{0};
-        std::atomic<double> atomic_err_ed{0.0};
-        auto worker_ed = [&]() {
-            while (true) {
-                auto y = next_y_ed.fetch_add(1);
-                if (y >= h) break;
-                SRGBColor start = base_srgb[0];
-                auto row = dithered_image.row(y);
-                auto scanline = opts.greedy
-                                    ? encode_scanline_greedy(row, start, pre, srgb_span)
-                                    : encode_scanline_dp(
-                                          row, start, pre, srgb_span, opts.beam_width, opts.metric);
-                if (!opts.greedy && opts.triple_beam > 0) {
-                    refine_triple(
-                        scanline.values, row, start, pre, srgb_span, opts.triple_beam, opts.metric);
-                }
-                std::copy(scanline.values.begin(),
-                          scanline.values.end(),
-                          ham_values.begin() + static_cast<std::ptrdiff_t>(y * w));
-                double old = atomic_err_ed.load(std::memory_order_relaxed);
-                while (!atomic_err_ed.compare_exchange_weak(
-                    old, old + static_cast<double>(scanline.error))) {}
-            }
-        };
-        {
-            auto n = std::max<unsigned>(1, std::thread::hardware_concurrency());
-            if (n > h) n = static_cast<unsigned>(h);
-            if (n == 1) {
-                worker_ed();
-            } else {
-                std::vector<std::jthread> threads;
-                threads.reserve(n);
-                for (unsigned i = 0; i < n; ++i)
-                    threads.emplace_back(worker_ed);
-                threads.clear();
-            }
-        }
-        total_error += static_cast<float>(atomic_err_ed.load());
     } else {
-        // Non-dithered encoding path — parallelized across scanlines.
-        std::atomic<std::size_t> next_y{0};
-        std::atomic<double> atomic_err{0.0};
+        Image dithered_image(0, 0);
+        if (use_error_diffusion) {
+            // Diffuse before encoding. Diffusing the ordered HAM operations
+            // themselves causes horizontal banding.
+            dithered_image = Image(w, h);
+            dither::Settings settings{
+                .method = opts.dither_method,
+                .strength = opts.dither_strength,
+                .error_clamp = opts.error_clamp,
+                .serpentine = true,
+            };
+            // Keep the baseline callback separate. Inlining the alternatives
+            // into it can change floating-point contraction and the ensuing
+            // diffusion pattern even when using the original grid.
+            if (target_grid.grid == TargetGrid::high_bits) {
+                dither::diffuse_raw_buffer(
+                    image,
+                    settings,
+                    [&](const OKLab& target, std::size_t x, std::size_t y) -> dither::PickResult {
+                        auto adjusted = color_space::oklab_to_linear(target);
+                        adjusted.r = std::clamp(adjusted.r, 0.0f, 1.0f);
+                        adjusted.g = std::clamp(adjusted.g, 0.0f, 1.0f);
+                        adjusted.b = std::clamp(adjusted.b, 0.0f, 1.0f);
 
-        auto worker = [&]() {
-            while (true) {
-                auto y = next_y.fetch_add(1);
-                if (y >= h) break;
-                SRGBColor start = base_srgb[0];
-                auto row = image.row(y);
-                auto scanline = opts.greedy
-                                    ? encode_scanline_greedy(row, start, pre, srgb_span)
-                                    : encode_scanline_dp(
-                                          row, start, pre, srgb_span, opts.beam_width, opts.metric);
-                if (!opts.greedy && opts.triple_beam > 0) {
-                    refine_triple(
-                        scanline.values, row, start, pre, srgb_span, opts.triple_beam, opts.metric);
-                }
-                std::copy(scanline.values.begin(),
-                          scanline.values.end(),
-                          ham_values.begin() + static_cast<std::ptrdiff_t>(y * w));
-                double old = atomic_err.load(std::memory_order_relaxed);
-                while (!atomic_err.compare_exchange_weak(
-                    old, old + static_cast<double>(scanline.error))) {}
+                        // Quantize to HAM MODIFY precision (4 bits for HAM6,
+                        // 6 for HAM8). Snapping to the actual MODIFY grid is
+                        // what gives the ditherer something to diffuse — the
+                        // earlier OCS-only quantization no-op'd on AGA.
+                        auto srgb_adj = linear_to_srgb8(adjusted);
+                        srgb_adj.r = expand_to_8bit(reduce_to_bits(srgb_adj.r, data_bits),
+                                                    data_bits);
+                        srgb_adj.g = expand_to_8bit(reduce_to_bits(srgb_adj.g, data_bits),
+                                                    data_bits);
+                        srgb_adj.b = expand_to_8bit(reduce_to_bits(srgb_adj.b, data_bits),
+                                                    data_bits);
+                        auto quantized = srgb8_to_linear(srgb_adj);
+                        dithered_image[x, y] = quantized;
+                        return {color_space::linear_to_oklab(quantized), 0.5f};
+                    });
+            } else {
+                dither::diffuse_raw_buffer(
+                    image,
+                    settings,
+                    [&](const OKLab& target, std::size_t x, std::size_t y) -> dither::PickResult {
+                        auto adjusted = color_space::oklab_to_linear(target).clamped();
+                        auto snapped = target_grid.grid == TargetGrid::oklab
+                                           ? palette::quantize_to_ocs(adjusted)
+                                           : nearest_ocs_channels(adjusted);
+                        float t = target_grid.source_weight;
+                        dithered_image[x, y] = t == 0.0f ? snapped
+                                                         : snapped * (1.0f - t) + image[x, y] * t;
+                        return {color_space::linear_to_oklab(snapped), 0.5f};
+                    });
             }
-        };
-
-        auto n_threads = std::max<unsigned>(1, std::thread::hardware_concurrency());
-        if (n_threads > h) n_threads = static_cast<unsigned>(h);
-        if (n_threads == 1) {
-            worker();
-        } else {
-            std::vector<std::jthread> threads;
-            threads.reserve(n_threads);
-            for (unsigned i = 0; i < n_threads; ++i)
-                threads.emplace_back(worker);
-            threads.clear();  // join on destruction
         }
-        total_error += static_cast<float>(atomic_err.load());
+
+        // A Best sweep already distributes trials across workers. Reuse
+        // its nested parallelism guard and accumulate errors in row order.
+        const Image& targets = use_error_diffusion ? dithered_image : image;
+        std::vector<float> errors(h);
+        pipeline::parallel_for(h, [&](std::size_t y) {
+            auto row = targets.row(y);
+            auto start = base_srgb[0];
+            auto scanline = opts.greedy
+                                ? encode_scanline_greedy(row, start, pre, srgb_span)
+                                : encode_scanline_dp(
+                                      row, start, pre, srgb_span, opts.beam_width, opts.metric);
+            if (!opts.greedy && opts.triple_beam > 0) {
+                refine_triple(
+                    scanline.values, row, start, pre, srgb_span, opts.triple_beam, opts.metric);
+            }
+            std::copy(scanline.values.begin(),
+                      scanline.values.end(),
+                      ham_values.begin() + static_cast<std::ptrdiff_t>(y * w));
+            errors[y] = scanline.error;
+        });
+        double sum = 0;
+        for (float error : errors)
+            sum += static_cast<double>(error);
+        total_error = static_cast<float>(sum);
     }
 
     // Encode HAM values to bitplanes
@@ -2753,6 +2731,145 @@ Result<HamResult> encode_ham(const Image& image,
     auto num_base_colors = params.max_colors;
     auto num_bitplanes = params.bitplane_depth;
     return encode_ham_generic(image, num_base_colors, num_bitplanes, chipset, opts);
+}
+
+namespace {
+
+// A SET owns each of its channels until a MODIFY replaces that channel
+// or another SET replaces all three. Fit the original byte targets across
+// those lifetimes, holding the emitted operations fixed. Slot zero is the
+// scanline reset and border color, so it is never a fitting variable.
+void fit_held_channels(const Image& image,
+                       const ssimulacra2::PrecomputedSource& reference,
+                       float score,
+                       HamResult& result,
+                       Image& preview) {
+    auto ops = bitplane::decode(result.planes);
+    if (!ops) return;
+    struct Channel {
+        std::uint64_t sum = 0;
+        std::uint64_t count = 0;
+        void add(std::uint8_t v) {
+            sum += v;
+            ++count;
+        }
+        std::uint8_t fit(std::uint8_t fallback) const {
+            if (!count) return fallback;
+            const auto step = 17 * count;
+            return static_cast<std::uint8_t>(((sum + step / 2) / step) * 17);
+        }
+    };
+    struct Slot {
+        Channel r, g, b;
+    };
+    std::array<Slot, 16> slots{};
+    for (std::size_t y = 0; y < image.height(); ++y) {
+        Slot* slot = nullptr;
+        bool r = false, g = false, b = false;
+        for (std::size_t x = 0; x < image.width(); ++x) {
+            auto [op, index] = split_ham_value((*ops)[y * image.width() + x], 4);
+            switch (static_cast<HamOp>(op)) {
+            case HamOp::set_palette:
+                slot = index ? &slots[index] : nullptr;
+                r = g = b = true;
+                break;
+            case HamOp::modify_red:
+                r = false;
+                break;
+            case HamOp::modify_green:
+                g = false;
+                break;
+            case HamOp::modify_blue:
+                b = false;
+                break;
+            }
+            if (!slot || !(r || g || b)) continue;
+            const auto target = linear_to_srgb8(image[x, y]);
+            if (r) slot->r.add(target.r);
+            if (g) slot->g.add(target.g);
+            if (b) slot->b.add(target.b);
+        }
+    }
+
+    bool changed = false;
+    for (std::size_t i = 1; i < slots.size(); ++i) {
+        auto& entry = result.base_palette[i];
+        const auto old = entry;
+        auto c = linear_to_srgb8(old);
+        const auto& slot = slots[i];
+        auto fit = srgb8_to_linear({slot.r.fit(c.r), slot.g.fit(c.g), slot.b.fit(c.b)});
+        if (fit == old) continue;
+        entry = fit;
+        auto rendered = render_ham(result.planes, result.base_palette, 4);
+        float next = rendered ? ssimulacra2::compute(reference, rendered->pixels()) : score;
+        if (next > score) {
+            score = next;
+            preview = *std::move(rendered);
+            changed = true;
+        } else {
+            entry = old;
+        }
+    }
+    if (changed) {
+        double error = 0.0;
+        for (std::size_t i = 0; i < image.pixels().size(); ++i) {
+            error += static_cast<double>(
+                score_oklab2(color_space::linear_to_oklab(image.pixels()[i]),
+                             color_space::linear_to_oklab(preview.pixels()[i])));
+        }
+        result.total_error = static_cast<float>(error);
+    }
+}
+
+}  // namespace
+
+void refine_plain_ham6(const Image& image,
+                       const HamOptions& opts,
+                       HamResult& result,
+                       Image& preview) {
+    if (image.width() < 8 || image.height() < 8) return;
+    ssimulacra2::PrecomputedSource reference;
+    reference.prepare(image.pixels(), image.width(), image.height());
+    float score = ssimulacra2::compute(reference, preview.pixels());
+    if (score >= 100.0f) return;
+
+    // Reuse the fitted palette. Best may have picked a jittered trial, so
+    // regenerate the unperturbed normal palette once to include normal's
+    // exact challenger. All further trials use that same palette.
+    HamOptions trial = opts;
+    if (!opts.best) trial.external_palette = result.base_palette;
+    auto consider = [&](DiffusionTarget grid) {
+        auto candidate = encode_ham_generic(image, 16, 6, amiga::Chipset::ocs, trial, grid);
+        if (!candidate) return;
+        if (trial.external_palette.empty()) trial.external_palette = candidate->base_palette;
+        if (candidate->planes.data == result.planes.data &&
+            candidate->base_palette == result.base_palette)
+            return;
+        auto rendered = pipeline::render_preview(
+            candidate->planes, candidate->base_palette, true, false, amiga::Chipset::ocs, nullptr);
+        if (!rendered) return;
+        float next = ssimulacra2::compute(reference, rendered->pixels());
+        if (next > score) {
+            score = next;
+            candidate->base_palette_quantizer = result.base_palette_quantizer;
+            result = *std::move(candidate);
+            preview = *std::move(rendered);
+        }
+    };
+
+    // Cap the extra interactive pass. Best also tests the full search
+    // budget and a spread of source weights for gradients versus edges.
+    trial.beam_width = std::min<std::size_t>(4, opts.beam_width);
+    trial.triple_beam = 0;
+    consider({TargetGrid::nearest, 0.25f});
+    if (!opts.best) return;
+    trial.beam_width = opts.beam_width;
+    trial.triple_beam = opts.triple_beam;
+    for (float weight : {0.0f, 0.25f, 0.5f, 0.75f}) {
+        consider({TargetGrid::nearest, weight});
+    }
+    consider({TargetGrid::oklab});
+    if (opts.external_palette.empty()) fit_held_channels(image, reference, score, result, preview);
 }
 
 // ===========================================================================

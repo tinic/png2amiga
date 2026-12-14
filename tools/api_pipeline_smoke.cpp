@@ -35,6 +35,7 @@
 #include "check_cga160.hpp"
 #include "check_tandy.hpp"
 #include "ham.hpp"
+#include "check_ham_quality.hpp"
 #include "png_io.hpp"
 #include <nlohmann/json.hpp>
 #include <cmath>
@@ -142,6 +143,8 @@ int main(int argc, char** argv) {
     if (argc == 3 && std::strcmp(argv[1], "--check-palette-pairs") == 0)
         return check_palette_pairs(argv[2]);
 
+    if (argc == 2 && std::strcmp(argv[1], "--check-ham-quality") == 0)
+        return check_ham_quality();
     if (argc == 2 && std::strcmp(argv[1], "--check-ham-beam") == 0)
         return check_ham_beam();
 

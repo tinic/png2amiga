@@ -3221,6 +3221,14 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
         }
         if (!preview) return std::unexpected{preview.error()};
 
+        // Search once after the sweep, never once per jittered input. The
+        // existing result remains eligible, including for fixed palettes.
+        if (mode == amiga::Mode::ham6 && chipset == amiga::Chipset::ocs && !options.copper &&
+            !has_transparency && !ham_opts.greedy && ham_opts.metric == ham::HamMetric::oklab2 &&
+            dither::uses_error_diffusion(ham_opts.dither_method) && ham_opts.dither_strength > 0) {
+            ham::refine_plain_ham6(*image, ham_opts, *ham_result, *preview);
+        }
+
         PipelineResult result;
         result.rendered = *std::move(preview);
         result.planes = std::move(ham_result->planes);

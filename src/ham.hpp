@@ -345,6 +345,11 @@ Result<HamResult> encode_ham(const Image& image,
                              const HamOptions& opts = {});
 
 // ---------------------------------------------------------------------------
+// Compare extra OCS HAM6 diffusion targets with the decoded incumbent.
+// The caller supplies opaque, plain HAM6 output and its matching preview.
+void refine_plain_ham6(const Image& image, const HamOptions& opts, HamResult& result, Image& preview);
+
+// ---------------------------------------------------------------------------
 // Encode with per-scanline copper base palettes
 //
 // Same as encode_ham but generates an optimal base palette for each scanline
