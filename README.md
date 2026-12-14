@@ -858,8 +858,8 @@ entries between rows and Strips can also change them within a row.
 
 |     | Encoder     | Mode                              | PSNR (dB) | SSIMULACRA2 | Time (s) |
 |:---:|-------------|-----------------------------------|----------:|------------:|---------:|
-| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.17     | **87.59**   |    35.92 |
-| 🟦 | png2amiga   | lores d=8 AGA                     | 29.31     | 87.35       |    17.47 |
+| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.17     | **87.59**   |    40.08 |
+| 🟦 | png2amiga   | lores d=8 AGA                     | 29.31     | 87.35       |    19.93 |
 | 🟦 | pngquant    | libimagequant 256 (`--speed 1`)   | 33.61     | 80.13       |     0.06 |
 | 🟦 | ffmpeg      | 256 (`palettegen`+FS)†            | 31.18     | 78.61       |     0.06 |
 | 🟪 | png2amiga   | HAM6 + sliced + strips            | 32.06     | 76.89       |    48.09 |
@@ -881,8 +881,8 @@ entries between rows and Strips can also change them within a row.
 | 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |    49.62 |
 | 🟩 | png2amiga   | EHB (no copper)                   | 24.21     | 61.86       |     1.95 |
 | 🟪 | abc         | SHAM6 (`-floyd`)                  | 26.66     | 60.59       |     1.22 |
-| 🟧 | png2amiga   | lores d=5 + best                  | 22.50     | 60.56       |    59.33 |
-| 🟧 | png2amiga   | lores d=5                         | 23.22     | 59.61       |     3.01 |
+| 🟧 | png2amiga   | lores d=5 + best                  | 22.50     | 60.56       |    63.76 |
+| 🟧 | png2amiga   | lores d=5                         | 23.22     | 59.61       |     3.35 |
 | 🟧 | pngquant    | libimagequant 32 (`--speed 1`)    | 26.08     | 51.14       |     0.48 |
 | 🟩 | ham_convert | EHB (`dither_fs`)                 | 25.82     | 49.68       |     6.06 |
 | 🟧 | ham_convert | ocs32 (`dither_fs`)               | 24.42     | 37.70       |     6.08 |

@@ -35,11 +35,12 @@ def check(cli):
                 or regions["digits"] > 120):
             raise AssertionError("Monochrome diffusion lost stroke detail")
 
-        # Four inks scored 2.97 before patch selection and 5.96 before
-        # refitting the palette to the mixed pattern.
+        # Four inks scored 6.99 before matching patch color, with
+        # 2.75 block error and 11.93 return on the flat side of edges.
         s2, errors, regions, _ = render("lores", 2)
-        if (s2 < 6.3 or errors["dark_mae"] > 4.6 or errors["block_mae"] > 2.9
-                or errors["edge_return"] > 12.5 or regions["digits"] > 34):
+        if (s2 < 7.5 or errors["dark_mae"] > 4.5 or errors["block_mae"] > 2.6
+                or errors["edge_return"] > 11.8 or regions["digits"] > 33
+                or regions["checker"] > 39.5):
             raise AssertionError("Four-color palette refit lost detail")
 
         # Before the channel sweep S2 was 41.53, with 18.25 strong-edge
@@ -61,18 +62,35 @@ def check(cli):
                 or abs(dark["decoded"] - dark["source"]) > 0.4):
             raise AssertionError("Hires diffusion lost fine strokes")
 
+        def crop_errors(name, depth):
+            examples = Path(__file__).resolve().parents[2] / "examples"
+            with Image.open(examples / name) as image:
+                x, y = (image.width - 224) // 2, (image.height - 144) // 2
+                crop = image.crop((x, y, x + 224, y + 144)).convert("RGB")
+            crop.save(path)
+            score = encode(cli, path, preview, ["--mode", "lores", "--depth", str(depth),
+                                                "--no-scale"])
+            with Image.open(preview) as image:
+                decoded = native(np.array(image.convert("RGB")), crop.height, crop.width)
+            return score["s2"], metrics(np.array(crop), decoded)
+
         # A mixed pattern gained 1.82 S2 by suppressing overshoot here,
         # but flattened the actual steps (contrast loss 13.55 -> 48.93).
-        with Image.open(Path(__file__).resolve().parents[2] / "examples/ramps.png") as ramps:
-            x, y = (ramps.width - 224) // 2, (ramps.height - 144) // 2
-            crop = ramps.crop((x, y, x + 224, y + 144)).convert("RGB")
-        crop.save(path)
-        encode(cli, path, preview, ["--mode", "lores", "--depth", "1", "--no-scale"])
-        with Image.open(preview) as image:
-            decoded = native(np.array(image.convert("RGB")), crop.height, crop.width)
-        errors = metrics(np.array(crop), decoded)
+        _, errors = crop_errors("ramps.png", 1)
         if errors["loss"] > 14 or errors["gradient_mae"] > 53:
             raise AssertionError("Monochrome ramp steps lost contrast")
+
+        # Without the return guard the higher-scoring pattern raises
+        # mean return from 73.09 to 77.18 across 63 adjacent pairs.
+        _, errors = crop_errors("grungy.png", 1)
+        if errors["edge_return"] > 74 or errors["seam_mae"] > 136:
+            raise AssertionError("Monochrome edge or patch boundary regression")
+
+        # The luma-only search tied at 12.62 with 8.62 dark-pair error.
+        s2, errors = crop_errors("space3.png", 3)
+        if (s2 < 13.2 or errors["edge_mae"] > 21.3 or errors["dark_mae"] > 8.3
+                or errors["edge_return"] > 6.2 or errors["seam_mae"] > 14):
+            raise AssertionError("Eight-color diffusion lost shadow or edge detail")
 
 
 if __name__ == "__main__":

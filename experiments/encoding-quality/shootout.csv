@@ -1,6 +1,6 @@
 mode,psnr_db,ssimulacra2,seconds
-lores d=8 AGA + best,29.17,87.59,35.92
-lores d=8 AGA,29.31,87.35,17.47
+lores d=8 AGA + best,29.17,87.59,40.08
+lores d=8 AGA,29.31,87.35,19.93
 HAM6 + sliced + strips,32.06,76.89,48.09
 HAM6 + sliced + best,30.99,76.13,17.38
 HAM6 + sliced,30.53,75.59,0.28
@@ -9,6 +9,6 @@ EHB + strips,29.80,73.63,1.04
 HAM6 + best (no copper),30.50,74.36,11.43
 HAM6 (no copper),30.55,72.86,0.56
 EHB + best (no copper),23.81,62.70,49.62
-lores d=5 + best,22.50,60.56,59.33
+lores d=5 + best,22.50,60.56,63.76
 EHB (no copper),24.21,61.86,1.95
-lores d=5,23.22,59.61,3.01
+lores d=5,23.22,59.61,3.35
