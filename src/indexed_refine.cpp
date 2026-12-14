@@ -119,13 +119,14 @@ bool exchange(std::vector<Sample>& points,
     return true;
 }
 
-// Six-bit snapping can leave many unused DAC slots. Rank missing
-// colors by the accumulated sRGB error of pixels rounding to each one.
-bool fill_vga(const Image& source,
-              const dither::PrecomputedImage& image,
-              const dither::DitherResult& frame,
-              const std::vector<bool>& locked,
-              std::vector<Color3f>& pal) {
+// Rank missing hardware colors by the error of pixels snapping to each
+// one. A second ranking also rewards fixing steps in the residual image.
+std::vector<std::vector<Color3f>> refill_palettes(const Image& source,
+                                                  const dither::PrecomputedImage& image,
+                                                  const dither::DitherResult& frame,
+                                                  const std::vector<bool>& locked,
+                                                  const Grid& grid,
+                                                  const std::vector<Color3f>& pal) {
     std::array<bool, 256> used{};
     for (auto k : frame.indices) used[k] = true;
     std::vector<std::size_t> free_slots;
@@ -134,23 +135,57 @@ bool fill_vga(const Image& source,
         if (!used[k] && !(k < locked.size() && locked[k])) free_slots.push_back(k);
         rgb[k] = linear_to_srgb(pal[k]);
     }
-    if (free_slots.empty()) return false;
+    if (free_slots.empty()) return {};
 
-    std::unordered_map<std::uint32_t, float> loss;
+    struct Loss {
+        float color{}, detail{};
+        std::size_t sample{};
+    };
+    const bool steps = grid.code != kVga.code;
+    std::unordered_map<int, Loss> loss;
+    auto residual = [&](std::size_t i) {
+        return image.image_s[i] - rgb[frame.indices[i]];
+    };
     for (std::size_t i = 0; i < frame.indices.size(); ++i) {
-        const auto delta = image.image_s[i] - rgb[frame.indices[i]];
-        loss[palette::linear_to_vga(source.pixels()[i])] += fma_dist_sq(delta.r, delta.g, delta.b);
+        auto& bin = loss[grid.code(source.pixels()[i])];
+        bin.sample = i;
+        const auto delta = residual(i);
+        const float cost = fma_dist_sq(delta.r, delta.g, delta.b);
+        bin.color += cost;
+        if (steps) {
+            float detail = cost;
+            auto compare = [&](std::size_t j) {
+                const float diff = luma_of(delta) - luma_of(residual(j));
+                detail += 6 * diff * diff;
+            };
+            if (i % image.width) compare(i - 1);
+            if (i >= image.width) compare(i - image.width);
+            bin.detail += detail;
+        }
     }
-    for (auto c : pal) loss.erase(palette::linear_to_vga(c));
-    std::vector<std::pair<float, std::uint32_t>> ranked;
-    for (auto [code, error] : loss) ranked.emplace_back(-error, code);
-    const auto count = std::min(ranked.size(), free_slots.size());
-    // Sort ties by DAC code, independently of hash iteration order.
-    std::partial_sort(ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(count),
-                      ranked.end());
-    for (std::size_t i = 0; i < count; ++i)
-        pal[free_slots[i]] = palette::vga_to_linear(ranked[i].second);
-    return count > 0;
+    for (auto c : pal)
+        loss.erase(grid.code(c));
+    if (loss.empty()) return {};
+    const auto count = std::min(loss.size(), free_slots.size());
+    std::vector<std::vector<Color3f>> result;
+    std::vector<std::pair<float, int>> ranked;
+    ranked.reserve(loss.size());
+    for (bool detail : {false, true}) {
+        if (detail && (!steps || count == loss.size())) break;
+        ranked.clear();
+        for (const auto& [code, bin] : loss)
+            ranked.emplace_back(-(detail ? bin.detail : bin.color), code);
+        // Break ties by hardware code, independently of hash iteration order.
+        std::partial_sort(
+            ranked.begin(), ranked.begin() + static_cast<std::ptrdiff_t>(count), ranked.end());
+        auto filled = pal;
+        for (std::size_t i = 0; i < count; ++i) {
+            const auto sample = loss.at(ranked[i].second).sample;
+            filled[free_slots[i]] = grid.snap(source.pixels()[sample]);
+        }
+        if (result.empty() || filled != result.front()) result.push_back(std::move(filled));
+    }
+    return result;
 }
 
 // Split the register with the largest accumulated luma error into two
@@ -652,19 +687,35 @@ void refine_regular(const Image& source,
         return;
     }
     if (large) {
-        // The residual-bin exchange below is for at most 32 registers.
-        // Build the refill from the original assignments, before the
-        // alternative pickers change which slots are free.
-        auto filled = colors;
-        const bool refill = grid.code == kVga.code &&
-                            fill_vga(source, precomputed, output, locked, filled);
-        refine_decisions();
-        if (refill) {
-            for (Decision pick : {Decision{3, 1}, Decision{3, 1.4f, 0, 1, true},
-                                  Decision{3, 1.4f, 0, 0.5f, true}})
-                test(filled, diffuse(precomputed, filled, settings, 0, 1, false, 1, false, pick));
+        // AGA already has a channel fit. Preserve that finished frame
+        // and its detail limits before trying to spend any spare slots.
+        // On VGA and GBA, start from the original dither assignments and
+        // let the channel fit see the strongest eligible pattern.
+        if (!guard_all) {
+            refine_decisions();
+            fit_channels();
         }
-        fit_channels();
+        const auto refills = refill_palettes(source, precomputed, output, locked, grid, colors);
+        if (guard_all) {
+            refine_decisions();
+        } else if (!refills.empty()) {
+            detail_limit = detail_error(precomputed, colors, output);
+            edge_limit = detail_limit->edge_mae;
+        }
+        for (const auto& filled : refills) {
+            auto try_pick = [&](Decision pick) {
+                test(filled,
+                     diffuse(precomputed, filled, settings, 0, 1, false, 1, false, pick),
+                     true);
+            };
+            try_pick({3, 1});
+            try_pick({3, 1.4f, 0, 1, true});
+            try_pick({3, 1.4f, 0, 0.5f, true});
+            // On the coarser BGR555 grid the midpoint can retain both
+            // shadow contrast and block brightness on thin strokes.
+            if (grid.code == kBgr555.code) try_pick({3, 1.4f, 0, 0.75f, true});
+        }
+        if (guard_all) fit_channels();
         return;
     }
 

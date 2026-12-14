@@ -2988,7 +2988,14 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
             std::vector<bool> reserved_mask(kColors, false);
             for (auto& r : options.reserves) {
                 auto i = static_cast<std::size_t>(r.index);
-                if (r.index >= 0 && i < kColors) reserved_mask[i] = true;
+                if (i >= kColors) continue;
+                reserved_mask[i] = true;
+                // Supplied palettes bypass assemble_with_reserves.
+                if (user_pal) {
+                    pal.colors[i] = palette_locks::to_color(
+                        {r.index, r.r, r.g, r.b}, chipset, mode);
+                    locked_mask[i] = true;
+                }
             }
             bool any_reserved =
                 std::any_of(reserved_mask.begin(), reserved_mask.end(), [](bool b) { return b; });
@@ -3020,6 +3027,13 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                         /*concurrent=*/true);
                     palette_pairs::refine(
                         *image, pal.colors, dith_result, dith, locked_mask, palette_pairs::kBgr555);
+                    palette_pairs::refine_regular(*image,
+                                                  pal.colors,
+                                                  dith_result,
+                                                  dith,
+                                                  locked_mask,
+                                                  palette_pairs::kBgr555,
+                                                  palette_pairs::RegularSearch::guarded);
                 }
             }
 

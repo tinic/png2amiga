@@ -1945,3 +1945,276 @@ had medians of 7.66 and 17.03 seconds. Load differed between builds.
   BGR555 words and unused slots after the existing joint fit. Keep
   the Mode 3 and 5 direct-color results separate. The Sliced Lores
   Asterix and EHB space3 lifetime fits still need Copper replay.
+
+## 2026-12-14 · GBA Mode 4 and spare AGA registers
+
+Baseline 6bd70f84 (encoder 5754c494). The previous wrapper completed
+the web checks and verified origin/main. No pending release or dirty
+inputs. Reused the 320-pixel HAM6 Strips follow-up with Atkinson and
+default swaps from 360bb4af to abe87528. The two web examples scored
+79.25 → 79.67 on fantasy.jpg and 66.99 → 67.22 on photo.jpg.
+
+### Inspection and initial replay
+
+The common GBA Mode 4 pipeline runs a joint fit and pair search on a
+256-entry BGR555 palette. It has no equivalent of VGA's refill after
+snapping. Modes 3 and 5 are packed direct color and cannot use it.
+In the Mode 4 baseline, the raw 240×160 digit pattern used 70 indices
+and the companion palette contained 71 distinct words. Ramps used 42
+indices, grungy 16, fantasy 172 and space3 252. Unused slots may be
+locked. Exclude those before ranking missing colors. Test regular AGA
+against its finished channel fit as a separate experiment.
+
+### Development screen
+
+Using the decoded baseline indices and palette, compare the existing
+VGA ranking (sum of squared sRGB error per missing hardware code)
+with three alternatives. Multiply the cost of samples below 32 luma
+by 12, or add six times the squared luma step error to the left and
+above, either on dark pairs only or on all pairs. For each palette
+try ordinary diffusion, OKLab lightness weight three with feedback
+1 or 0.5, and separate opsin feedback 1 or 0.5 with chroma gain 1.4.
+Require higher S2 and no increase in strong edge MAE, dark pair MAE
+or 8×8 brightness error. These are screening scores before integration.
+
+- On GBA fantasy the best eligible scores in that order were 87.32,
+  86.40, 86.64 and 87.91. On shooter they were 88.95, 88.94, 89.28
+  and 89.38. All-step ranking also beat ordinary ranking on chuck29
+  (90.01 vs 89.00). The dark-pair version narrowly led on space3
+  (83.66 vs 83.58 for all steps). Neither shadow-specific ranking
+  helped the digit fixtures. Skip both for now.
+- AGA digits at 256 colors preferred the original residual ranking
+  (94.63 vs 94.46 with all steps). At 64 and 128 colors its only
+  unused slot was the locked black background. On grungy, the
+  all-step version led at 128 and 256. No candidate beat the
+  finished fit at 64. Asterix and space3 had no spare slots at any
+  of the three depths. Exact decoded ramps already scored 100.
+- Keep both the plain and all-step rankings for AGA and GBA.
+  Preserve the existing VGA selection. Try the three pickers used
+  on VGA, keeping the requested kernel, strength and clamp.
+
+### GBA digit follow-up and explicit palettes
+
+The first integrated version left Floyd–Steinberg digits at 81.23.
+Screened 180 pickers with the original residual refill. Vary lightness
+weight (1, 3, 6), model (OKLab or opsin), chroma gain (0.7, 1, 1.4),
+edge attenuation (off or 512) and lightness feedback (0.25, 0.5, 0.75,
+1, 1.3). Only 17 passed all three detail checks. With opsin weight
+three and chroma 1.4, gain 0.5 missed the block limit and 1 increased
+dark error. At 0.75 the same palette scored 83.73 and reduced edge
+MAE by 1.87. Include this midpoint on BGR555. Also try the winning
+index pattern with single channel steps on the five-bit grid.
+
+In a separate supplied-palette check, the previous Mode 4 path skipped
+the reserved index but exported the original word at that position.
+With index 4 reserved for #0c799a the 16-color test palette still
+exported yellow (0x03ff). Supplied palettes bypass the automatic
+assembly step. Apply the requested reserve there as well and check
+the word, lock, pin, excluded index and API palette together.
+
+### Measurement protocol and native review
+
+Kept sources and decoded PNGs under
+`build/encoding-quality/6bd70f84-refill`. Use the 224×144 fixture
+in detail_fixture.py and the centered crops of the PNG examples
+plus photo.jpg. For GBA take 240×160 at native scale, reflecting
+only the digit fixture on the bottom and right. For the four
+`full_` rows resize the complete RGB examples once to 240×160 with
+Pillow Lanczos. All encodes use --no-scale on these lossless files.
+Compare the same inputs with details.py and the baseline --score-vs.
+Use default Floyd–Steinberg unless specified, with kernel defaults
+on the other four runs.
+
+Decode the GBA raw stream directly with its 256 little-endian BGR555
+words. For AGA unpack the ByteRun1 ILBM rows in bitplane order and
+look up the resulting indices in CMAP. Count indices used separately
+from distinct palette colors. Scores in the CSV use decoded pixels.
+On the exact AGA ramps replay scores 100, while both CLIs report
+99.85 on their internal representations.
+
+The new GBA digits have clearer midtone checker cells. The last four
+bands are still difficult to read at native scale. On chuck29, the
+specular streaks are cleaner and the surface looks less grainy.
+On AGA grungy the change in stippling is subtle. In the following
+table measure all luma steps within the fixture regions, including
+weak ones. Use only the unreflected area for GBA.
+
+| Mode | Digits | Horizontal | Vertical | Checker | Dark digits | Dark checker |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| GBA 4 | 2.793 → 1.233 | 1.823 → 0.840 | 2.769 → 1.277 | 3.256 → 1.325 | 3.034 → 2.905 | 3.468 → 3.153 |
+| AGA 256 | 0.984 → 0.759 | 0.717 → 0.607 | 0.800 → 0.582 | 1.280 → 1.022 | 0.486 → 0.019 | 0.546 → 0.013 |
+
+### Decoded quality
+
+[35 paired exports](refill-detail.csv) cover 18 plain Lores AGA cases
+and 17 GBA Mode 4 cases. AGA uses depths 6, 7 and 8. GBA also includes
+Atkinson on Asterix, Sierra Lite on digits, Jarvis on space3 and
+Stucki on shooter. All scores compare the whole frame. Changes in
+the error columns below are in byte luma except for RGB MAE.
+Exclude images without near-black pairs from dark means.
+
+| Group | Wins / ties | Mean ΔS2 | Δ edge MAE | Δ loss | Δ excess | Δ dark MAE | Δ block MAE | Δ RGB MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| AGA | 3 / 15 | +0.115 | −0.050 | −0.018 | −0.032 | −0.026 | −0.001 | −0.066 |
+| GBA native FS | 9 / 0 | +5.337 | −1.115 | −0.599 | −0.516 | −0.608 | −0.042 | −0.253 |
+| GBA other kernels | 4 / 0 | +4.075 | −1.113 | −0.664 | −0.449 | −0.619 | −0.083 | −0.124 |
+| GBA full frames | 4 / 0 | +3.298 | −1.194 | −0.602 | −0.593 | −1.045 | −0.048 | +0.357 |
+
+- GBA gained 4.56 S2 on average. Full-frame gains ranged from
+  1.58 on fromthe to 6.22 on chuck30. Grungy gained 11.43 on the
+  native crop. Relative to the first integrated GBA search, adding
+  the 0.75 picker and final channel fit improved 11 of 13 native
+  cases, with two ties. On chuck29 this took S2 from 90.01 to
+  90.68 but edge MAE from 2.058 to 2.147, still below 3.586 in
+  the release. Both search stages enforce detail limits. Separate
+  diffusion candidates can win under the same original ceiling.
+- AGA 256 digits went from 191 to 253 indices, S2 from 93.83 to
+  94.63, and dark error from 0.427 to 0.039. Grungy gained 0.45 at
+  128 colors and 0.82 at 256. Keep the old pattern at 64.
+- RGB MAE rose in seven cases, all GBA. The largest increases
+  were 1.215 on full Makena and 1.176 on native space3. On both,
+  the dark and strong-edge errors fell by more than one level.
+  A better luma match can come with chromatic noise or a hue shift.
+- No measured increase in strong edge loss, excess, dark error,
+  all-pair step error or local brightness error. Additionally
+  measure the next step on either side of each strong edge if its
+  source luma changes by at most two levels. Subtract the source
+  slope and count only error back toward the other side of the
+  edge in `edge_return`. Average over all qualifying triples in
+  both axes. This detects one-pixel reversals including dither noise
+  and cannot prove the absence of ringing. The return fell in 19
+  comparisons and tied in 16. GBA digits fell from 0.782 to 0.543.
+  AGA 256 digits fell from 0.279 to 0.183.
+
+### Additional inspection and export probe
+
+- EGA Hi constructs its automatic histogram on a pre-snapped image.
+  Its lock conversion lacks a matching EGA branch in palette_locks.
+  On the **baseline** CLI make 16 vertical bars of width 40 at
+  640×350. For index i use RGB (16i+12, 35i+7, 53i+1) modulo 256
+  for both the source and --lock-index. With none and --no-scale,
+  decode the contiguous planes and final 16 palette bytes. Per
+  channel the lower three primary bits give 170 each and the upper
+  three secondary bits give 85. All 224,000 preview pixels differed
+  from replay. The first bar previewed as (17,0,0) and exported as
+  black. With the same image and no locks, all pixels matched.
+  This is a pre-existing export discrepancy on a separate path.
+  No claim of EGA quality improvement here.
+- CPC Plus starts with OCS brute force and refits the palette twice.
+  The classic four-ink alternatives also limit absolute RGB error.
+  The two-ink Plus mode has programmable colors. The regular
+  two-color decision rule assumes fixed black and white, so evaluate
+  the learned endpoints before trying midpoint thresholds there.
+
+### Makena shootout
+
+Checked the cached Makena SHA-1 stamp and byte identity of the
+320×213 target with the last AGA run. Only Lores AGA 256 and
+AGA 256 Best can reach the new search. Both cached previews use
+all 256 colors. Ran the two PNG commands from tools/shootout
+with the same target, no scaling and explicit Floyd–Steinberg.
+Both PNGs were byte-identical to the cached results. Reuse 87.32
+and 87.54 S2, their PSNR and existing timings. Concurrent compilation
+distorted the verification timings. Skipped IFF and redundant
+external metrics. Confirmed all 35 README rows in descending order,
+13 exact CSV matches, 22 unchanged external rows and both narrative
+comparisons. The separate full-frame GBA Makena test uses 240×160.
+
+### Verification
+
+- The 11 analytical tests pass, including edge returns in both
+  directions and axes, and a slope that continues away from the
+  edge. Recomputed the detail columns from 70 saved PNGs and checked
+  the new measurements against an independent three-pixel walk.
+- Both families matched baseline exports byte for byte for none,
+  opt-checker, Bayer 4×4, zero clamp, zero strength, reserved ranges
+  and supplied palettes alone. Also checked unchanged GBA Modes 3/5,
+  VGA 13h, monochrome, 16-color Hires, Lores 32, EHB, HAM6/8,
+  3-plane Lores Sliced and a 3-plane Lores Strips PNG.
+- Verified the requested GBA reserve, lock and pin on supplied
+  palettes. With automatic palettes, pinned locked index 219
+  to (9,12) at strength 0.67 and clamp 0.055. The CLI replay,
+  API pixels and raw indices agreed with Sierra Lite and Atkinson.
+- With those explicit strength and clamp settings on AGA 256 digits,
+  Atkinson and locked slot 249 (#c30841), the CLI score rose from
+  93.53 to 94.26. API pixels matched ILBM replay. An initial check
+  for identical slot order failed. The API sorts unlocked colors
+  by brightness and remaps indices, while the CLI preserves their
+  order. Slot order differed on 254 entries before and 252 after.
+  Both builds matched on all colors with multiplicity, the requested
+  slot and every displayed pixel. Preserve these export conventions.
+- Ninja recovered a truncated dependency file during the Release
+  builds. To measure while compilation continued, linked the
+  updated objects with the Release CLI link command. The final
+  CMake CLI objects for api and indexed_refine match the second
+  trial objects byte for byte. AGA measurements used the first
+  integrated trial. The additional GBA picker, BGR555 step and
+  supplied-palette fix are GBA-specific. The final AGA guard sets
+  the edge ceiling directly from its completed channel fit.
+- The linked trial and final binaries matched on their executable
+  code sections for both CLI and API. Rechecked the final exports
+  byte for byte on all four AGA cases with eligible missing colors
+  (digits at 256 and grungy at all depths) and the four GBA cost
+  cases below, including their companion palettes.
+- All 81 selected CTests passed on the final binaries. These include
+  the new indexed-refill-detail regression, VGA replays, GBA Modes
+  3/4/5 replay, 16 Amiga ILBM replays including HAM6/8 and Sliced,
+  and default Strips replay for HAM6, EHB and DPF. This is regression
+  and hardware export coverage. The measured quality gains in this
+  pass apply to GBA Mode 4 and regular indexed AGA.
+- Ran all 135 survey.py cases through check_api_equiv on the
+  final Release binaries with the native 224×144 Asterix crop.
+  All CLI and API previews matched, including Sliced, Strips and
+  both HAM families. This is mode inventory smoke coverage.
+
+### Cost
+
+Alternate baseline and final binary order on identical unscaled
+sources. Times include startup and writing the exported image.
+Use child CPU seconds because other tests ran concurrently.
+Median GBA time on the four inputs rose from 1.48 to 5.29 seconds.
+The extra BGR555 channel search can require six full detail checks
+per used, unlocked register and an S2 evaluation for each passing
+move. The AGA search stops before building the residual histogram
+when every unlocked register is in use.
+
+| Mode and source | Baseline CPU (s) | Final CPU (s) |
+| --- | ---: | ---: |
+| GBA grungy | 0.579 | 2.632 |
+| GBA digits | 1.560 | 5.467 |
+| GBA chuck29 | 1.399 | 5.112 |
+| GBA space3 | 1.827 | 8.375 |
+| AGA 256 digits | 6.026 | 6.582 |
+
+### Local comparisons
+
+Both existing comparison snapshots matched the committed manifests
+and recomputed asset hashes for 6bd70f84 and 09edd7ad. The current
+SIMD WASM is 3,636,659 bytes. The live loopback check failed and the
+request to run it outside the sandbox was rejected. The wrapper
+rebuilds both variants, checks WASM and manifests, pushes and updates
+the local sites after handoff. Verify ports 4173 and 4174 after that
+switch. No deployment.
+
+### Next experiments
+
+- Start with the EGA Hi locked ramp above. Snap locks, reserves
+  and supplied colors on the 64-color hardware grid before palette
+  assembly. Check all three EGA screens separately since the two
+  200-line modes have different palette constraints. With the
+  corrected replay, screen the residual exchanges and guarded
+  diffusion decisions for 16 of 64 colors. Compare an exhaustive
+  single exchange against the twelve residual centroids.
+- On full GBA Makena and native space3 separate the chroma drift
+  from the brightness error. Try one shared gain for chroma on
+  flat regions and a second at chromatic edges. Rank candidates
+  with lower RGB error at tied S2. Measure dark strokes separately
+  since Sierra Lite dark checker error on digits barely changed.
+- For the full AGA palettes keep the finished fit and try freeing
+  two slots where co-occurring colors have little step contrast.
+  On the two-color Amiga case test the edge return metric against
+  repeated lines before changing phase. For Sliced Lores Asterix
+  and EHB space3, measure one-pixel returns around the previously
+  observed regressions and test changes during the actual Copper
+  register lifetime. Include Strips replay at the first and last
+  use of each replacement.

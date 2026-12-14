@@ -54,8 +54,25 @@ def metrics(source, decoded):
         h, w = (n // 8 for n in a.shape)
         return a[:8 * h, :8 * w].reshape(h, 8, w, 8).mean(axis=(1, 3))
 
+    # On either side of a strong edge, measure the next nearly flat
+    # step. A return toward the opposite side can flag a one-pixel halo,
+    # but dither noise also contributes. Subtract the source slope first.
+    adjacent = []
+    for axis in (0, 1):
+        steps = np.diff(ref, axis=axis).swapaxes(axis, 1)
+        error = np.diff(out, axis=axis).swapaxes(axis, 1) - steps
+        for direction in (1, -1):
+            along = steps[:, ::direction]
+            strong, flat = along[:, :-1], along[:, 1:]
+            mask = (np.abs(strong) >= 20 * scale) & (np.abs(flat) <= 2 * scale)
+            # Reversing the scan negates both the slope and the error.
+            adjacent.append(np.sign(strong[mask]) * error[:, ::direction][:, 1:][mask])
+    adjacent = np.concatenate(adjacent)
+
     return dict(edges=int(edge.sum()), edge_mae=mean(abs(directed)),
                 loss=mean(np.maximum(-directed, 0)), excess=mean(np.maximum(directed, 0)),
+                adjacent_pairs=int(adjacent.size), adjacent_mae=mean(abs(adjacent)),
+                edge_return=mean(np.maximum(-adjacent, 0)),
                 gradient_mae=mean(abs(delta)), dark_pairs=int(dark.sum()),
                 dark_mae=mean(abs(delta[dark])), block_mae=mean(abs(blocks(ref) - blocks(out))),
                 rgb_mae=round(float(np.abs(source.astype(float) - decoded).mean()), 5))

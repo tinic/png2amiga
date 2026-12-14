@@ -48,6 +48,26 @@ class DetailTests(unittest.TestCase):
         m = metrics(gray([[0], [80]]), gray([[80], [0]]))
         self.assertEqual(m["loss"], 160)
         self.assertEqual(m["excess"], 0)
+        self.assertIsNone(m["edge_return"])
+
+    def test_both_sides_of_a_step(self):
+        # The central edge is exact. After subtracting the source slopes
+        # there is a four-level return on the left and two on the right.
+        ref = gray([[12, 10, 30, 32]])
+        out = gray([[16, 10, 30, 30]])
+        for a, b in [(ref, out), (ref[:, ::-1], out[:, ::-1]),
+                     (ref.transpose(1, 0, 2), out.transpose(1, 0, 2))]:
+            m = metrics(a, b)
+            self.assertEqual(m["edge_mae"], 0)
+            self.assertEqual(m["adjacent_pairs"], 2)
+            self.assertEqual(m["adjacent_mae"], 3)
+            self.assertEqual(m["edge_return"], 3)
+
+    def test_continuing_slope_is_not_a_return(self):
+        m = metrics(gray([[7, 10, 30, 30]]), gray([[17, 10, 30, 34]]))
+        self.assertEqual(m["adjacent_pairs"], 1)
+        self.assertEqual(m["adjacent_mae"], 4)
+        self.assertEqual(m["edge_return"], 0)
 
     def test_equal_channel_sums_different_luma(self):
         ref = np.array([[[100, 0, 0], [0, 100, 0]]], dtype=np.uint8)
