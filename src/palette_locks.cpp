@@ -27,6 +27,7 @@ Color3f to_color(const LockSpec& lock, amiga::Chipset chipset, amiga::Mode mode)
     if (amiga::is_stf(mode)) {
         return palette::quantize_to_stf(c);
     }
+    if (amiga::is_ega(mode)) return palette::snap_ega_color(c, mode);
     if (amiga::is_vga(mode)) {
         return palette::quantize_to_vga(c);
     }
@@ -239,6 +240,23 @@ void fill_unlocked_slots(std::span<Color3f> colors,
             ++qi;
         if (qi < quantized.size()) colors[i] = quantized[qi++];
     }
+}
+
+AssembledPalette ega_irgb(const std::vector<LockSpec>& locks) {
+    // Do not prepend a second black for lock_color0 or compact away
+    // reserves. The two 200-line modes use the same IRGB assignments.
+    AssembledPalette out;
+    for (auto hex : palette::kCgaHw)
+        out.palette.colors.push_back(color_space::srgb_hex_to_linear(hex));
+    out.locked.resize(out.palette.size());
+    for (const auto& lock : locks) {
+        const auto i = static_cast<std::size_t>(lock.index);
+        if (i >= out.palette.size()) continue;
+        out.palette.colors[i] = palette::snap_ega_color(
+            clamp_srgb(lock.r, lock.g, lock.b), amiga::Mode::ega_320);
+        out.locked[i] = true;
+    }
+    return out;
 }
 
 AssembledPalette assemble_locked_palette(const Palette& quantized,

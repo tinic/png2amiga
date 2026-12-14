@@ -85,6 +85,9 @@ struct AssembledPalette {
     Palette palette;
     std::vector<bool> locked;
 };
+// Preserve the 200-line EGA default slot order except for explicit locks.
+AssembledPalette ega_irgb(const std::vector<LockSpec>& locks);
+
 AssembledPalette assemble_locked_palette(
     const Palette& quantized,
     const std::vector<LockSpec>& locks,

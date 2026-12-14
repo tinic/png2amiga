@@ -3,7 +3,7 @@ import unittest
 
 import numpy as np
 
-from detail_fixture import fixture, region_errors
+from detail_fixture import fixture, region_contrast, region_errors
 from details import metrics, native
 
 
@@ -33,6 +33,27 @@ class DetailTests(unittest.TestCase):
         self.assertTrue(all(v == 0 for v in result.values()))
         with self.assertRaises(ValueError):
             region_errors(rgb[:-1])
+
+    def test_missing_and_reversed_dark_strokes(self):
+        rgb = fixture()
+        # Four lines with 112 pixels and two edges each. Give the
+        # displayed strokes contrasts of 0, -8, 8 and 8 respectively.
+        for y, contrast in zip(range(103, 144, 12), (0, -8, 8, 8)):
+            rgb[y - 1:y + 2, :112] = 16
+            rgb[y, :112] = 16 + contrast
+        r = region_contrast(rgb)
+        self.assertEqual(r["dark_horizontal"]["pairs"], 896)
+        self.assertEqual(r["dark_horizontal"]["decoded"], 2)
+        self.assertEqual(r["dark_horizontal"]["flat_fraction"], 0.25)
+        self.assertEqual(r["dark_checker"]["flat_fraction"], 0)
+        self.assertEqual(r["dark_checker"]["source"], r["dark_checker"]["decoded"])
+
+    def test_four_level_stroke_threshold(self):
+        # Horizontal quarter phases mix an eight-level checker into
+        # steps of zero, four and eight. Inverting keeps every sign negative.
+        r = region_contrast(255 - fixture())["dark_checker"]
+        self.assertEqual(r["pairs"], 1664)
+        self.assertEqual(r["decoded"], -r["source"])
 
     def test_contrast_loss_and_excess(self):
         # Both edge directions, including a falling edge exactly at threshold.

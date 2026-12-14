@@ -253,13 +253,14 @@ Result<Image> render_preview(const bitplane::BitplaneData& planes,
                              const std::vector<std::vector<Color3f>>* scanline_palettes = nullptr,
                              std::size_t sliced_changes_per_line = 0);
 
-// STF and planar VGA already have their hardware colors. An OCS
-// preview snap would change both RGB333 and six-bit DAC values.
+// These palettes already have their hardware colors. An OCS preview
+// snap would change RGB333, IRGB and six-bit DAC values.
 inline Result<Image> render_plain_preview(const bitplane::BitplaneData& planes,
                                           std::span<const Color3f> palette,
                                           amiga::Mode mode,
                                           amiga::Chipset chipset) {
-    if (amiga::is_stf(mode) || amiga::is_vga(mode)) return bitplane::render(planes, palette);
+    if (amiga::is_stf(mode) || amiga::is_vga(mode) || amiga::is_ega(mode))
+        return bitplane::render(planes, palette);
     return render_preview(planes, palette, /*is_ham=*/false, /*is_lace=*/false, chipset);
 }
 

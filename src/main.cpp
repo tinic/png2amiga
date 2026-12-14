@@ -3281,7 +3281,7 @@ void snap_palette(Palette& pal, amiga::Chipset chipset, amiga::Mode mode) {
             c = palette::quantize_to_vga(c);
     } else if (amiga::is_ega(mode)) {
         for (auto& c : pal.colors)
-            c = palette::quantize_to_ega(c);
+            c = palette::snap_ega_color(c, mode);
     } else if (chipset != amiga::Chipset::aga) {
         for (auto& c : pal.colors)
             c = palette::quantize_to_ocs(c);
@@ -3676,6 +3676,7 @@ void save_raw_cga(std::string_view path,
 // + EGA hardware palette (1 byte per color, IrgbIRGB 6-bit format). This
 // matches what you'd DMA into EGA video RAM (0xA0000) with plane selects.
 void save_raw_ega(std::string_view path,
+                  amiga::Mode mode,
                   const bitplane::BitplaneData& planes,
                   std::span<const Color3f> palette) {
     auto path_str = std::string(path);
@@ -3691,8 +3692,7 @@ void save_raw_ega(std::string_view path,
 
     // EGA hardware palette (16 bytes, IrgbIRGB encoding, 6 bits each).
     for (auto& c : palette) {
-        auto rrggbb = palette::linear_to_ega(c);
-        auto hw_byte = palette::ega_to_hw(rrggbb);
+        auto hw_byte = palette::ega_attribute(c, mode);
         file.write(reinterpret_cast<const char*>(&hw_byte), 1);
     }
 
@@ -10727,16 +10727,10 @@ int run_main(int argc, char* argv[]) {
             cli_status("Palette:  2 colors (monochrome)");
             cli_dump_palette(std::span<const Color3f>(pal.colors), *config);
         } else if (config->mode == amiga::Mode::ega_320 || config->mode == amiga::Mode::ega_640) {
-            // EGA 200-line CGA-compat: palette order must be kCgaHw exactly.
-            // The ATC register layout we emit (CGA-compat IRGB with b4 = I)
-            // assumes palette slot i corresponds to kCgaHw[i]. Going through
-            // assemble_locked_palette with lock_color0 prepends a second
-            // black at slot 0 and shifts the whole palette up by 1, dropping
-            // white off the end — found via ATCPROBE/CGA16 test image.
-            pal.colors.reserve(16);
-            for (auto hex : palette::kCgaHw)
-                pal.colors.push_back(color_space::srgb_hex_to_linear(hex));
-            cli_status("Palette:  16 colors (kCgaHw, EGA CGA-compat IRGB)");
+            auto assembled = palette_locks::ega_irgb(pf2_locks);
+            pal = std::move(assembled.palette);
+            std_locked = std::move(assembled.locked);
+            cli_status("Palette:  16 colors (EGA CGA-compat IRGB)");
             cli_dump_palette(std::span<const Color3f>(pal.colors), *config);
         } else if (max_colors == 2 && pf2_locks.empty() && pf2_reserves.empty()) {
             // 1bpp: skip the quantizer — a 2-centroid median-cut on natural
@@ -11443,24 +11437,9 @@ int run_main(int argc, char* argv[]) {
                 pad_planes_to_mode(planes.value(), config->mode, config->hires);
                 std::vector<std::uint8_t> pal_bytes;
                 pal_bytes.reserve(16);
-                if (config->mode == amiga::Mode::ega_hi) {
-                    // ega_hi (mode 10h, 350-line): full 6-bit IrgbIRGB
-                    // gamut via palette::linear_to_ega → ega_to_hw.
-                    for (auto& c : used_palette) {
-                        auto rrggbb = palette::linear_to_ega(c);
-                        pal_bytes.push_back(palette::ega_to_hw(rrggbb));
-                    }
-                    while (pal_bytes.size() < 16)
-                        pal_bytes.push_back(0);
-                } else {
-                    // ega_320/640 (200-line): CGA-compat IRGB — the 5154
-                    // gates ATC bits 5/3 off at 15.75 kHz. Palette locked
-                    // to kCgaHw by main.cpp so slot i = IRGB color i.
-                    for (std::size_t i = 0; i < 16; ++i) {
-                        pal_bytes.push_back(
-                            static_cast<std::uint8_t>((i & 0x07) | ((i & 0x08) << 1)));
-                    }
-                }
+                for (auto& c : used_palette)
+                    pal_bytes.push_back(palette::ega_attribute(c, config->mode));
+                pal_bytes.resize(16, 0);
                 cheader_dos_c::Options opts{.symbol_name = symbol};
                 auto result = cheader_dos_c::save(config->output_path,
                                                   config->mode,
@@ -11580,7 +11559,7 @@ int run_main(int argc, char* argv[]) {
                 save_raw_vga_planar(
                     config->output_path, planes.value(), used_palette, config->mode);
             } else if (amiga::is_ega(config->mode)) {
-                save_raw_ega(config->output_path, planes.value(), used_palette);
+                save_raw_ega(config->output_path, config->mode, planes.value(), used_palette);
             } else if ((amiga::is_cga(config->mode) || amiga::is_tandy(config->mode))) {
                 save_raw_cga(
                     config->output_path, dither_result.indices, target_w, target_h, config->mode);

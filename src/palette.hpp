@@ -689,6 +689,30 @@ inline std::size_t find_nearest(Color3f color, std::span<const Color3f> palette)
     return best;
 }
 
+// At 200 lines the monitor interprets bit 4 as intensity and ignores
+// bits 5 and 3. Map supplied colors to the same IRGB display model as
+// the fixed palette. Pins can move a color away from its default slot.
+inline std::size_t ega_irgb_index(Color3f c) {
+    static const auto colors = [] {
+        std::array<Color3f, 16> result;
+        std::transform(kCgaHw.begin(), kCgaHw.end(), result.begin(),
+                       [](auto hex) { return color_space::srgb_hex_to_linear(hex); });
+        return result;
+    }();
+    return find_nearest(c, colors);
+}
+
+inline Color3f snap_ega_color(Color3f c, amiga::Mode mode) {
+    if (mode == amiga::Mode::ega_hi) return quantize_to_ega(c);
+    return color_space::srgb_hex_to_linear(kCgaHw[ega_irgb_index(c)]);
+}
+
+inline std::uint8_t ega_attribute(Color3f c, amiga::Mode mode) {
+    if (mode == amiga::Mode::ega_hi) return ega_to_hw(linear_to_ega(c));
+    const auto i = ega_irgb_index(c);
+    return static_cast<std::uint8_t>((i & 7) | ((i & 8) << 1));
+}
+
 // ---------------------------------------------------------------------------
 // EHB (Extra Half-Brite) palette generation
 //

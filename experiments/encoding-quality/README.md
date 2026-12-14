@@ -2218,3 +2218,259 @@ switch. No deployment.
   observed regressions and test changes during the actual Copper
   register lifetime. Include Strips replay at the first and last
   use of each replacement.
+
+## 2026-12-14 · EGA graphics and indexed diffusion
+
+Baseline 8ae19460 (encoder ffcdf48b). The wrapper finished the previous
+pass, verified origin/main and left a clean tree. Reuse the full-frame
+HAM6 Strips measurements at 320 pixels, Atkinson and default swaps, from
+360bb4af to abe87528. Fantasy.jpg rose from 79.25 to 79.67 S2 and
+photo.jpg from 66.99 to 67.22.
+
+### Inspection and baseline replay
+
+Reproduced the previous EGA Hi locked ramp. All 224,000 preview pixels
+differed from the exported four planes and 16 attribute bytes. With
+automatic colors on the same image every pixel matched. Inspect the
+200-line modes separately. Their C viewers write IRGB by slot position
+but raw exporters use the 350-line encoding, and API brightness sorting
+can reorder the slots. Check brown and bright colors in particular.
+
+EGA Hi already uses the joint and pair fits. Compare the additional
+guarded regular diffusion search on that result with two exchange
+strategies. Score twelve residual centroids or all 64 legal colors per
+exchange on the same stratified samples, then replay the exported frame.
+
+### EGA Hi development trials
+
+- Replay each baseline with its original palette and slot zero locked.
+  Sample 8,192 pixels from the unsnapped source with the existing regular
+  stratification. For each addition use nearest and runner-up OKLab
+  errors to rank all unlocked removals. Test up to six successive swaps.
+  Each swap is exhaustive over hardware colors in the 64-color variant,
+  **not** exhaustive over decoded S2 or sequences of swaps.
+- On nine 640×350 development targets, try default diffusion and eight
+  lightness variants at every successful exchange. Require better S2 and
+  no increase in strong-edge, dark-pair or 8×8 luma error against the
+  unmodified result. None of the twelve-centroid swaps produced a win.
+  The full gamut improved digits from −24.91 to −13.06 at swap four,
+  grungy from −13.68 to −6.00 and shooter from 6.99 to 8.88. Both latter
+  wins were at swap one. On digits ordinary diffusion reached just
+  −24.60 with the expanded search.
+- On the initial palette test luma transport gains 1.15, 1.25 and 1.30,
+  lightness feedback 0.5, 0.8 and 1, OKLab and opsin lightness weights
+  3 and 6, chroma decision gain 1.4. Weight three won every improvement
+  in this screen. Asterix and shooter still tied. Asterix had ten
+  detail-eligible alternatives, all worse in S2. On chuck29 gain 1.30
+  and feedback 0.5 reached −22.37. Space3 favored full feedback.
+- The first integrated trial used the 64-color search, weight three,
+  ordinary OKLab decisions and separate opsin decisions at gains 1.15
+  and 1.30 with full lightness feedback. Mean S2 rose from −5.68 to
+  −1.26 over 17 cases. Digits improved to −9.64 but dark horizontal
+  step error increased from 12.64 to 13.21 and dark checker error
+  from 13.09 to 16.15. Mean dark error alone missed this.
+- Test scaling the incoming lightness offset at black by 0, 0.25, 0.5
+  and 0.75, rising linearly to full feedback at luma 42.5, halfway to
+  the first EGA channel level. Leave the outgoing residual unchanged.
+  On Asterix in the standalone screen, full feedback scored 21.14,
+  half scored 22.60 and quarter scored 22.79. Quarter lost on space3,
+  fantasy and chuck29 compared with half. Retain the half-to-full ramp
+  and full feedback, plus a flat 0.5 at transport gain 1.30.
+- Require a decoded S2 improvement above 0.001 over the released frame
+  and preserve the same three detail limits. Among passing EGA frames
+  add up to two ranking points proportional to the fraction of original
+  dark error removed. No bonus for zero initial error. This improved S2
+  over the first integrated trial in seven cases, tied seven and traded
+  0.09, 0.11 and 0.25 S2 for less dark error on full Makena, space3
+  and photo respectively. All three still beat the release. For example
+  on photo, dark error went from 11.61 to 10.63 to 8.21.
+- Keep the selected kernel, strength multiplier, receiving clamp,
+  locked registers and pin step. The extra search runs on automatic
+  EGA Hi with the five regular diffusion kernels. Supplied palettes,
+  reserves, transparency, ordered patterns, none, zero clamp and zero
+  strength bypass it. The two fixed IRGB modes have no exchange search.
+
+### Decoded quality and native review
+
+[All 17 comparisons](ega-detail.csv) use unscaled lossless RGB targets.
+Take 640×350 center crops of the examples, using the whole available
+dimension when smaller. Reflect on the right and bottom where needed
+for photo.jpg, space3.png, ramps.png and the detail_fixture.py digits.
+For the four full frames, resize once to 640×350 with Pillow Lanczos.
+Use default Floyd–Steinberg (fs) or the named kernel at its defaults.
+Read four contiguous MSB-first planes with plane zero as the low index
+bit. Expand attribute bits 2,1,0 at weight 170 and 5,4,3 at weight 85.
+Run the baseline --score-vs and details.py on both replays against the
+same source. Both scores agreed with the corresponding CLI reports at
+two decimals. Kept sources, baseline, first trial and final PNGs locally
+in `build/encoding-quality/8ae19460-ega`.
+
+| Group | Wins | Mean ΔS2 | Δ edge MAE | Δ loss | Δ excess | Δ dark MAE | Δ edge return | Δ RGB MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Native FS | 9/9 | +5.22 | −2.69 | −1.10 | −1.59 | −3.51 | −1.29 | +0.73 |
+| Other kernels | 4/4 | +5.89 | −3.89 | −2.00 | −1.89 | −4.91 | −1.23 | +1.18 |
+| Full frames | 4/4 | +3.10 | −3.62 | −1.92 | −1.69 | −5.34 | −1.48 | +1.51 |
+| All | 17/17 | +4.88 | −3.19 | −1.51 | −1.68 | −4.31 | −1.32 | +1.02 |
+
+- Mean S2 is still low at −0.80. Photo gained 0.61 and digits gained
+  17.05. All 16 images with dark pairs improved there. Grungy had none.
+  Strong edges improved on 16, with ramps still at zero error. Its
+  all-pair gradient error rose by 0.39. Asterix Atkinson gained 2.33 S2
+  but excess contrast rose by 0.11. On shooter FS one-pixel returns
+  rose by 0.036. This proxy includes dither noise as well as ringing.
+  The Python block measure drops the last six rows. The guard includes
+  partial tiles weighted by area. Both measures improved or tied.
+- In the original 224×144 digits region the FS error for small numbers
+  fell from 26.74 to 19.35, horizontal lines 30.60 to 21.22, vertical
+  lines 28.22 to 21.84 and checker 37.10 to 27.87. In the dark band
+  the same four went from 20.73 to 10.90, 12.64 to 5.57, 29.55 to
+  15.79 and 13.09 to 7.33. Sierra Lite improved in all eight regions.
+- Lower error can still hide missing texture. Within each digit region
+  use detail_fixture.py --contrast on steps of at least four luma levels
+  and average the displayed step in the source direction. Dark checker
+  contrast on FS was 5.36 in the source, 11.99 before and 8.36 after.
+  The fraction of those pairs with identical output levels increased
+  from 20% to 53%. Dark horizontal contrast went from 12.04 to 7.08
+  against 8.00 in the source. Dark verticals still overshoot at 18.23
+  against 5.56. In the light checker region the equal-level fraction
+  fell from 22% to 8%.
+- RGB MAE rose in 15 cases, most on full fromthe (+2.52). At native
+  size Asterix shows less blue speckling in the black shirt. The dark
+  part of the digits fixture looks visibly redder. Its mean RGB went
+  from (42.6, 7.2, 27.1) to (66.5, 3.7, 13.9) against neutral 16.1.
+  Avoid interpreting lower luma noise as more accurate color.
+- Median child CPU per CLI export went from 1.25 to 3.97 seconds,
+  including startup and I/O, during concurrent compilation. At most
+  six swaps with seven diffusion checks per swap plus six initial
+  alternatives. Reject failed detail checks before evaluating S2.
+
+### Chroma follow-up
+
+Screened extra chroma transport gains of 1.15, 1.25 and 1.30 on the
+exchange sequence in a separate native harness. Use the half-to-full
+ramp or constant half feedback, luma transport 1.15 or 1.30 and the
+same three limits. No extra trial beat unit chroma gain. The best
+eligible stronger gain on digits was 1.15 at swap four. It reduced
+mean red bias below luma 32 from +45.9 to +10.4 levels relative to
+the best unit-gain pattern in this screen, but S2 dropped from −7.83
+to −13.00 and dark error approached the baseline again. On Asterix
+21.59 lost to 22.60. On space3 and fantasy no stronger-gain pattern
+both passed the detail limits and improved baseline S2. Leave this
+out. These exploratory scores use the harness directly on decoded
+palettes, separate from the final CLI file scores.
+
+### EGA export corrections
+
+- At 350 lines snap explicit locks and reserves to the same 85-level
+  spacing as supplied and automatic colors. The supplied palette path
+  also needs to apply the API reserve color. Preserve supplied slot
+  order on both sides, including short files. Automatic EGA Hi in the
+  API may still brightness-sort unlocked colors and remap the indices.
+- At 200 lines replay bits 2–0 as RGB and bit 4 as intensity with the
+  repository's measured IRGB display model. Bits 5 and 3 cannot provide
+  extra colors here. On 16 equal bars of the default palette the old
+  raw files used attribute 20 for brown instead of 6. This produced
+  bright red on 4,000 pixels at 320 and 8,000 at 640. The high eight
+  colors also set ignored bits. The corrected files have zero bad
+  pixels. Use the same attribute conversion for raw and DOS C viewers
+  after pins. Keep fixed IRGB order, apply any explicit locks and use
+  nearest OKLab IRGB for supplied colors. Ordinary reserved positions
+  stay excluded in this fixed palette.
+- The first short-palette regression exposed an additional OCS snap
+  in the preview on both 200-line modes. For instance green displayed
+  as (0,170,17) instead of (0,166,0). Render the final palette directly.
+  This matters for IRGB. The 350-line colors already lie on the OCS
+  grid. These are byte replays using a display model, without physical
+  monitor measurements or running a DOS executable.
+
+### Measured IRGB replay
+
+Take native centered 320×200 and 640×200 crops of four PNG examples,
+default FS and --no-scale. The index planes stayed byte-identical on
+all eight. Mask the old attributes with 0x17 to model the actual IRGB
+inputs. Decode both files with the same IRGB table and use the baseline
+--score-vs. These gains come from the raw attribute correction. The
+original C viewer already emitted the correct default slot assignments.
+
+| Example | 320 S2 before → after | 640 S2 before → after | Δ edge MAE 320 / 640 | Δ edge return 320 / 640 |
+| --- | ---: | ---: | ---: | ---: |
+| asterix | 2.18 → 7.85 | 3.84 → 11.81 | −0.305 / −0.196 | −0.009 / +0.040 |
+| chuck29 | −8.86 → −3.95 | −33.63 → −32.34 | −0.102 / −0.096 | −0.063 / −0.041 |
+| fantasy | −17.35 → −8.47 | −15.51 → −6.87 | +0.013 / +0.141 | +0.149 / +0.189 |
+| shooter | 1.59 → 10.04 | −2.45 → 3.99 | −0.787 / −0.577 | −0.113 / −0.100 |
+
+Mean gain 6.53 S2. RGB MAE fell in every case. Average contrast loss
+fell by 0.114 and excess by 0.124. On fantasy the 640-pixel-wide
+version increased excess by 0.140. Dark error was unchanged except
+for a 0.00005 increase on Asterix at width 640.
+
+### Verification and release scope
+
+- All 13 analytical detail tests passed. The new contrast checks cover
+  reversed and flattened strokes, both edge directions and the exact
+  four-level cutoff. Rechecked the original region errors and detail
+  columns from 34 saved EGA Hi PNGs against independent raw replays.
+- Ninja recovered a truncated dependency log. The first build linked
+  a newer API object against an earlier palette lock object during
+  editing and failed. Rebuilt both Release targets from the completed
+  sources. The EGA Hi benchmark used the new indexed_refine object
+  linked with the Release CLI while compilation continued. Both final
+  targets contain byte-identical indexed_refine objects. The later IRGB
+  and preview edits affect 200-line colors and explicit settings. On
+  the final CLI, raw bytes matched the benchmark again for digits FS,
+  Asterix Atkinson, full fromthe FS and space3 Jarvis.
+- EGA Hi outputs matched the release byte for byte for none, opt-checker,
+  Bayer 4×4, zero strength, zero clamp, an on-grid reserved range and a
+  supplied palette alone. On digits with Atkinson, strength 0.67, clamp
+  0.055, lock 9 at #0c799a and pin 9 at (4,17), verified slot 9 at
+  (0,85,170), the pinned pixel and all API pixels against raw replay.
+  Also verified the same with slots 14–15 reserved and excluded.
+- Linked a separate native probe against the final Release objects to
+  call api::convert_raw and api::convert_viewer on all three EGA modes.
+  The unordered five-entry palette, lock, pin and reserve case from
+  check_ega.py matched CLI bytes for both, including zero padding for
+  the viewer only. This checks the API used by WASM on native hardware.
+- Compared baseline and final output bytes on small inputs for 1 and
+  5 planes, Hires 4, AGA 64 and 256, HAM6/8, EHB, Lores Sliced 3 and
+  a Lores Strips 3 PNG. All matched. No changed search is reachable
+  from the Makena shootout. Reused the cached rows without any new
+  timing or external runs. Confirmed 35 rows in descending S2 order,
+  all 13 CSV matches, 22 unchanged external rows and both narrative
+  comparisons. The root README edits describe the EGA hardware modes.
+- Recomputed the two local comparison snapshots' asset hashes and
+  checked their manifests against 8ae19460 and 6bd70f84. The current
+  SIMD binary is 3,637,371 bytes under a 3.60 MiB allowance. Live
+  loopback reads failed in the sandbox and the approval request was
+  rejected. Recheck ports 4173 and 4174 after the wrapper refreshes
+  the sites. The wrapper handles both WASM variants, web tests, assets,
+  manifests, commits and push after handoff. No deployment.
+- All 60 focused CTests passed on the final binaries. These include
+  the three new EGA replays, VGA replays, 16 Amiga export replays with
+  HAM6/8 and Sliced, and default HAM6, EHB and DPF Strips replays.
+  The Amiga tests are regression coverage. This pass measured quality
+  on EGA graphics.
+- All 135 survey.py cases matched on the final native CLI and API
+  binaries with the 224×144 Asterix crop. Ran each case through
+  check_api_equiv in a single Python process. This is preview smoke
+  coverage including HAM6/8, Sliced, Strips and the non-Amiga families.
+
+### Next experiments
+
+- On regular Amiga two-color, Hires 16 and AGA 64–256, compare
+  detail_fixture.py --contrast on existing saved native crops first.
+  Identify weak source strokes with correct average brightness but
+  missing steps. Test feedback scaled by the local spacing of available
+  dark colors. For two colors use the measured near-black step.
+  Include gains and losses in
+  repeated dark patterns, ringing and mean RGB over neutral shadows.
+- For EGA Hi, keep the best palette after exchanges and try targeting
+  chroma on neutral shadows only. Fit a pair of complementary dots
+  to an 8×8 neutral mean, then test the pair in the original diffusion
+  order. Require recovered stroke contrast and compare against the
+  brighter red shift on digits. For EGA 200-line fantasy try the same
+  decision search on the fixed IRGB slots, without any exchanges.
+- For Sliced Lores Asterix and EHB space3, apply a weak guard to
+  contrast over the actual lifetime of each candidate Copper change.
+  Compare one-pixel returns at strip boundaries and replay first and
+  last uses. Include HAM6 and HAM8 as controls. Rotate to CPC Plus
+  two-ink learned endpoints or SMS RGB222 next among other families.

@@ -127,7 +127,7 @@ inline void finish_plain(const Image& source,
                          amiga::Mode mode) {
     if (amiga::is_amiga(mode))
         refine_regular(source, colors, output, settings, locked, grid_for(chipset, mode));
-    else if (amiga::is_vga(mode) ||
+    else if (mode == amiga::Mode::ega_hi || amiga::is_vga(mode) ||
              (amiga::is_atari(mode) && !amiga::is_atari_hi(mode) && chipset == amiga::Chipset::ocs))
         refine_regular(source, colors, output, settings, locked, grid_for(chipset, mode),
                        RegularSearch::guarded);

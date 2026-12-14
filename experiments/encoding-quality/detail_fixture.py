@@ -39,8 +39,8 @@ def fixture():
     return ((rgb * (4 - phase) + left * phase + 2) // 4).astype(np.uint8)
 
 
-def region_errors(decoded):
-    """Mean absolute luma step error within each group, including weak steps."""
+def region_steps(decoded):
+    """Yield signed source and decoded steps within each fixture region."""
     source = fixture()
     if decoded.shape != source.shape:
         raise ValueError("Expected a 224x144 native RGB crop")
@@ -52,20 +52,44 @@ def region_errors(decoded):
         "vertical": (row >= 7) & (x >= 112),
         "checker": (row >= 9) & (x < 112),
     }
-    error = (decoded.astype(np.int32) - source) @ [2126, 7152, 722]
-    result = {}
+    def gradients(rgb):
+        luma = rgb.astype(np.int32) @ [2126, 7152, 722]
+        return np.diff(luma, axis=0), np.diff(luma, axis=1)
+
+    ref, out = gradients(source), gradients(decoded)
     for name, region in regions.items():
         for prefix, band in [("", y < 96), ("dark_", y >= 96)]:
             mask = region & band
-            steps = np.concatenate([np.diff(error, axis=0)[mask[:-1] & mask[1:]],
-                                    np.diff(error, axis=1)[mask[:, :-1] & mask[:, 1:]]])
-            result[prefix + name] = round(float(np.abs(steps).mean()) / 10000, 5)
+            vertical = mask[:-1] & mask[1:]
+            horizontal = mask[:, :-1] & mask[:, 1:]
+            yield (prefix + name, np.concatenate([ref[0][vertical], ref[1][horizontal]]),
+                   np.concatenate([out[0][vertical], out[1][horizontal]]))
+
+
+def region_errors(decoded):
+    """Mean absolute luma step error within each group, including weak steps."""
+    return {name: round(float(np.abs(out - ref).mean()) / 10000, 5)
+            for name, ref, out in region_steps(decoded)}
+
+
+def region_contrast(decoded):
+    """Measure contrast and missing steps on strokes of at least four levels."""
+    result = {}
+    for name, ref, out in region_steps(decoded):
+        # Include half-contrast steps in the eight-level dark pattern.
+        keep = np.abs(ref) >= 40000
+        directed = out[keep] * np.sign(ref[keep])
+        result[name] = dict(pairs=int(directed.size),
+                            source=round(float(np.abs(ref[keep]).mean()) / 10000, 5),
+                            decoded=round(float(directed.mean()) / 10000, 5),
+                            flat_fraction=round(float(np.mean(directed == 0)), 5))
     return result
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--save", type=Path, help="Write the lossless source PNG")
+    parser.add_argument("--contrast", action="store_true", help="Report stroke contrast and flat pairs")
     parser.add_argument("crops", type=Path, nargs="*", help="Native decoded PNGs to measure")
     args = parser.parse_args()
     if not args.save and not args.crops:
@@ -74,4 +98,5 @@ if __name__ == "__main__":
         Image.fromarray(fixture()).save(args.save, format="PNG")
     for path in args.crops:
         with Image.open(path) as image:
-            print(path.name, region_errors(np.array(image.convert("RGB"))))
+            measure = region_contrast if args.contrast else region_errors
+            print(path.name, measure(np.array(image.convert("RGB"))))

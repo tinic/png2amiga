@@ -43,7 +43,8 @@ bool exchange(std::vector<Sample>& points,
     std::array<OKLab, 64> labs;
     for (std::size_t i = 0; i < pal.size(); ++i)
         labs[i] = linear_to_oklab(pal[i]);
-    std::vector<Bin> bins(4096);
+    const bool ega = grid.code == kEga.code;
+    std::vector<Bin> bins(ega ? 0 : 4096);
     for (auto& p : points) {
         p.best = p.second = 10;
         for (std::size_t i = 0; i < n; ++i) {
@@ -57,14 +58,13 @@ bool exchange(std::vector<Sample>& points,
                 p.second = loss;
             }
         }
+        if (ega) continue;
         auto& bin = bins[p.bin];
         bin.weight += p.best;
         bin.sum.L += p.lab.L * p.best;
         bin.sum.a += p.lab.a * p.best;
         bin.sum.b += p.lab.b * p.best;
     }
-    // Propose a hardware color near the highest-error samples in each
-    // occupied OKLab bin. Only the twelve largest residual sums compete.
     float best_gain = 0;
     std::size_t replace = 0;
     Color3f chosen{};
@@ -91,7 +91,13 @@ bool exchange(std::vector<Sample>& points,
             }
         }
     };
-    for (int t = 0; t < 12; ++t) {
+    // EGA's whole gamut is small enough to evaluate every addition
+    // against every unlocked removal. Larger grids use residual centroids.
+    if (ega) {
+        for (std::uint8_t code = 0; code < 64; ++code)
+            evaluate(palette::ega_to_linear(code));
+    }
+    for (int t = 0; t < 12 && !ega; ++t) {
         auto& bin = *std::max_element(bins.begin(), bins.end(), [](const Bin& a, const Bin& b) {
             return a.weight < b.weight;
         });
@@ -279,6 +285,7 @@ struct Decision {
     bool opsin = false;
     float mono_detail = 0;
     float mono_phase = 0;
+    bool damp_shadows = false;
 };
 
 // Approximate XYB brightness with one cube root of the mean L/M
@@ -335,7 +342,13 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
             if (pick.lightness_feedback > 0) {
                 // Follow chroma drift without making a light/dark pair
                 // oscillate as strongly on either side of a fine stroke.
-                auto light = src[i] + (target - src[i]) * pick.lightness_feedback;
+                float feedback = pick.lightness_feedback;
+                if (pick.damp_shadows) {
+                    // At black, halve the decision offset. Restore it by
+                    // the midpoint of the first EGA channel step (1/6).
+                    feedback *= 0.5f + std::min(0.5f, 3 * luma_of(src[i]));
+                }
+                auto light = src[i] + (target - src[i]) * feedback;
                 lab.L = pick.opsin
                             ? opsin_lightness(color_space::srgb_to_linear_simd(light.clamped()))
                             : color_space::srgb_to_oklab_simd(light.clamped()).L;
@@ -736,6 +749,52 @@ void refine_regular(const Image& source,
         auto c = linear_to_oklab(pixels[start + offset]);
         auto index = bin(c.L) * 256 + bin(c.a * 2 + 0.5f) * 16 + bin(c.b * 2 + 0.5f);
         points.push_back({c, index, 0, 0, 0});
+    }
+
+    if (guard_all && grid.code == kEga.code) {
+        // On the coarse 2-bit grid, an intermediate exchange can supply
+        // a useful dither pair even when the final nearest-color fit loses
+        // it. Test every step, including the initial palette. A stronger
+        // luma residual can keep block means stable with the opsin picker.
+        float rank = best;
+        auto try_ega = [&](dither::DitherResult frame) {
+            const auto error = detail_error(precomputed, pal, frame);
+            if (!error.preserves(*detail_limit)) return;
+            const float score = score_indexed(ref, pal, frame.indices);
+            if (!(score > best + 0.001f)) return;
+            // Only rank improvements over the original. Prefer the
+            // quieter shadows in a close race (one point for halving
+            // the original dark-pair error).
+            const float bonus = detail_limit->dark
+                                    ? 2.f * static_cast<float>(detail_limit->dark - error.dark) /
+                                          static_cast<float>(detail_limit->dark)
+                                    : 0;
+            if (score + bonus > rank) {
+                rank = score + bonus;
+                colors = pal;
+                output = std::move(frame);
+            }
+        };
+        for (int k = 0; k <= 6; ++k) {
+            if (k > 0) {
+                if (!exchange(points, pal, locked, grid, Target::indexed)) break;
+                try_ega(dither::apply(source, pal, settings, &precomputed));
+            }
+            auto pick = [&](float gain, Decision decision) {
+                try_ega(diffuse(precomputed, pal, settings, 0, 1, false, gain, false, decision));
+            };
+            pick(1, {3, 1});
+            pick(1.3f, {3, 1.4f, 0, 0.5f, true});
+            for (float gain : {1.15f, 1.3f}) {
+                Decision opsin{3, 1.4f, 0, 1, true};
+                pick(gain, opsin);
+                if (detail_limit->dark) {
+                    opsin.damp_shadows = true;
+                    pick(gain, opsin);
+                }
+            }
+        }
+        return;
     }
 
     // The ranking above ignores dithering. Re-encode and score the real

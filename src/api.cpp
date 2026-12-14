@@ -171,7 +171,7 @@ void snap_to_chipset(Palette& pal, amiga::Chipset chipset, amiga::Mode mode = am
             c = palette::quantize_to_stf(c);
     } else if (amiga::is_ega(mode)) {
         for (auto& c : pal.colors)
-            c = palette::quantize_to_ega(c);
+            c = palette::snap_ega_color(c, mode);
     } else if (amiga::is_vga(mode)) {
         for (auto& c : pal.colors)
             c = palette::quantize_to_vga(c);
@@ -5677,7 +5677,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                 locked_mask[idx] = true;
             }
         }
-        if (amiga::is_vga(mode)) {
+        if (amiga::is_vga(mode) || amiga::is_ega(mode)) {
             for (const auto& r : effective_reserves) {
                 auto idx = static_cast<std::size_t>(r.index);
                 if (idx < pal.colors.size())
@@ -5686,12 +5686,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
             }
         }
     } else if (mode == amiga::Mode::ega_320 || mode == amiga::Mode::ega_640) {
-        // Same fix as main.cpp: palette order must be kCgaHw exactly so
-        // bitplane index i = kCga IRGB index i; assemble_locked_palette
-        // with lock_color0 otherwise shifts the palette up by 1.
-        pal.colors.reserve(16);
-        for (auto hex : palette::kCgaHw)
-            pal.colors.push_back(color_space::srgb_hex_to_linear(hex));
+        auto assembled = palette_locks::ega_irgb(effective_locks);
+        pal = std::move(assembled.palette);
+        locked_mask = std::move(assembled.locked);
     } else {
         // AUTO palette: route through encode_plain_auto so non-best and
         // --best plain paths share the SAME quantize → assemble → refine →
@@ -5858,8 +5855,8 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
     // DPF is also skipped here because the expansion below shifts the
     // palette into the upper registers; sorting first then expanding
     // would mis-align lock indices vs the shifted palette layout.
-    // Keep the supplied VGA DAC order, including short palettes.
-    if (!amiga::is_ham(mode) && !use_dpf && !amiga::is_vga(mode)) {
+    // Preserve fixed IRGB and supplied EGA/VGA register order.
+    if (!amiga::is_ham(mode) && !use_dpf && !amiga::is_vga(mode) && !amiga::is_ega(mode)) {
         palette_locks::sort_by_brightness(
             pal.colors, locked_mask, dither_result.indices, pal.colors.size());
         pal_span = std::span<const Color3f>(pal.colors);
@@ -6697,18 +6694,9 @@ ConvertResult convert_viewer(const std::uint8_t* input_data,
             // EGA palette: CGA-compat IRGB for 200-line (ega_320/640),
             // full IrgbIRGB via linear_to_ega+ega_to_hw for 350-line.
             palette_bytes.reserve(16);
-            if (mode == Mode::ega_hi) {
-                for (auto& c : result->palette) {
-                    auto rrggbb = palette::linear_to_ega(c);
-                    palette_bytes.push_back(palette::ega_to_hw(rrggbb));
-                }
-                while (palette_bytes.size() < 16)
-                    palette_bytes.push_back(0);
-            } else {
-                for (std::size_t i = 0; i < 16; ++i)
-                    palette_bytes.push_back(
-                        static_cast<std::uint8_t>((i & 0x07) | ((i & 0x08) << 1)));
-            }
+            for (auto& c : result->palette)
+                palette_bytes.push_back(palette::ega_attribute(c, mode));
+            palette_bytes.resize(16, 0);
         } else if (mode == Mode::vga_13h) {
             // Chunky 256-color: build 768-byte DAC.
             palette_bytes.assign(768, 0);
@@ -6859,8 +6847,7 @@ ConvertResult convert_raw(const std::uint8_t* input_data,
             raw = std::move(result->planes.data);
             if (amiga::is_ega(result->mode)) {
                 for (auto& c : result->palette) {
-                    auto e = palette::linear_to_ega(c);
-                    raw.push_back(palette::ega_to_hw(e));
+                    raw.push_back(palette::ega_attribute(c, result->mode));
                 }
             } else if (amiga::is_vga(result->mode)) {
                 for (auto& c : result->palette) {
