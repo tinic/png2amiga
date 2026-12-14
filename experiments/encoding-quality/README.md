@@ -1505,3 +1505,202 @@ scoring. The previous SIMD bundle occupied 3,625,713 bytes of a
   this with SCREEN 8's uneven blue spacing. For the latter try
   scaling blue feedback by the distance between the reachable
   levels. Keep the fixed 256-code replay ramp.
+
+## 2026-12-14 · OCS Best winners and regular Atari palettes
+
+Start at 6c8eee86 (encoder ef525c85). The prior wrapper verified the
+release manifest and origin/main. Reuse the full-frame abe87528 HAM6
+Strips measurements on the web images at width 320 with Atkinson and
+default swaps. Fantasy rose 79.25 to 79.67 and photo 66.99 to 67.22 S2.
+No new HAM search in this pass.
+
+Inspect the four-way OCS Best selection and fit the winning diffusion
+pattern when it missed the previous channel search. Separately test the
+MSX2 guarded search on STF and STE Low and Medium. The Degas writer
+rotates STE nibbles in the opposite direction from Spectrum. Verify
+exported words and bitplanes independently of the preview.
+
+### Baseline hardware replay
+
+The [STE register layout](https://alive.atari.org/alive6/tt3.php)
+puts the least significant bit at bit 3 of each nibble. The old Degas
+writer moved the most significant bit to bit 0 instead. Independently
+unpack the screen as groups of big-endian words, plane zero first. Use
+a lookup table for each nibble. On the reflected digits fixture every
+STE pixel differed from the preview at both resolutions. Low scored
+−174.29 when replayed against the source with --score-vs, compared with
+60.24 reported for the preview. Medium scored −288.25 versus 14.58.
+
+STF revealed a second problem. Its exported registers were correct,
+but render_preview snapped the RGB333 colors again onto Amiga RGB444.
+On the Low fixture 60,788 of 64,000 pixels differed. The file scored
+40.42, the preview 39.64. Use the actual register values for STF
+comparisons. This affects even fixed palettes and disabled diffusion.
+
+### Comparison design
+
+Use 224×144 opaque center crops with --no-scale for OCS Best. For
+Atari use 320×200 and 640×200 with --no-scale. Center crop each source,
+reflect at the right or bottom when it falls short, and reflect the
+lettering fixture from its original top left. This avoids a padding
+border in the reference. Keep native PNGs locally under
+`build/encoding-quality/6c8eee86-winner`.
+
+For Atari compare the two actual files as well as the two intended
+palettes. To isolate the STE search, rotate each old register nibble by
+two bits to correct the writer, keeping the file's index map. Verified
+that these corrected pixels exactly matched all 14 old Floyd–Steinberg
+previews. Use --score-vs on decoded PNGs on both sides. STF uses the
+actual Degas data throughout. Keep S2 for the original files separately.
+Use details.py on the same source and native output, including both
+contrast loss and excess. Avoid interpreting dither noise as definite
+ringing. For OCS use the CLI's native frame score and the decoded PNG
+for detail. Nine analytical metric checks passed.
+
+### Code paths and first checks
+
+- OCS Lores and Lores Interlace Best already compare the plain
+  candidate to a population search, a jitter sweep and sometimes a
+  constrained seed. When the population or sweep wins at 2–5 planes,
+  reuse the channel fit without changing the bitplanes. Keep locked
+  black fixed. Skip pins, explicit locks, reserves and transparency.
+  Leave the plain winner alone since its palette has already been fit.
+- STF and STE Low and Medium now try the residual exchange and
+  diffusion variants on the original hardware grid. Protect strong
+  steps, dark pairs and local brightness throughout, then try fixed
+  pattern channel moves against the resulting winner. The CLI and API
+  share this decision. Both new searches are for automatic palettes
+  with positive strength and clamp and one of the five supported
+  diffusion methods. The separate Degas packing and STF preview
+  fixes apply regardless of the dither.
+- At (720,496) on Asterix, a 96×64 OCS Best crop at 32 colors
+  improved 79.05 to 79.25. Replayed both ILBMs against the indexed
+  output and CMAP. The 6,144 indices were identical. Loss fell from
+  7.095 to 7.046 but excess rose from 6.979 to 7.023. Edge MAE
+  fell 14.074 to 14.070. All-pair MAE rose 7.037 to 7.038.
+- On STE Low the fixture improved 60.24 to 61.51. In the original
+  224×144 area digit error fell 7.12 to 6.31, horizontal rules 6.05
+  to 4.46, vertical rules 7.32 to 6.53 and checks 9.63 to 9.15.
+  Dark vertical rules worsened 3.84 to 4.07. The lower rows retain
+  a colored dot pattern on a nearly black background. On STE Medium
+  checks worsened 23.15 to 23.58 despite a 1.77 S2 gain.
+
+### Measured quality
+
+[All 39 pairs](winner-detail.csv). The flags column follows --mode.
+Every case uses --no-scale. The s2 columns compare intended colors.
+The hardware columns include the old STE packing error and cover
+Degas files only. The detail columns compare intended colors to
+isolate palette and diffusion changes. Average each image equally,
+including ties. Exclude fewer than 100 dark pairs from dark means.
+
+| Mode | Wins / cases | Mean ΔS2 | Δ edge MAE | Δ loss | Δ excess | Δ dark MAE | Δ block MAE | Δ RGB MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| OCS Best | 3 / 7 | +0.223 | −0.022 | −0.015 | −0.007 | −0.056 | −0.011 | +0.045 |
+| STF Low | 6 / 7 | +6.581 | −2.129 | −1.232 | −0.897 | −1.793 | −0.502 | −0.361 |
+| STE Low | 7 / 7 | +3.491 | −2.320 | −1.855 | −0.465 | −0.565 | −0.341 | +0.052 |
+| STF Medium | 3 / 7 | +1.609 | −0.167 | +0.028 | −0.195 | −0.638 | −0.450 | −0.032 |
+| STE Medium | 6 / 7 | +3.393 | −1.820 | −1.762 | −0.058 | −1.765 | −1.917 | −0.382 |
+| Atari other kernels | 4 / 4 | +1.573 | −1.411 | −1.012 | −0.399 | −1.554 | −0.558 | −0.093 |
+
+- OCS Best gained 1.04 on Asterix and 0.36 on fantasy at 32
+  colors, and 0.16 on space3 at 16. Strong-edge error on Asterix
+  fell 11.82 to 11.74 and dark-pair error 4.08 to 3.80. Fantasy
+  RGB error rose 8.07 to 8.38. The eight-color fixture, Jarvis
+  chuck29, four-color Atkinson shooter and 32-color ramps tied.
+  The last still has 4.27 excess. Fitting just the selected pattern
+  does not address the missing transition on this ramp.
+- On the 32 Atari cases S2 rose by 3.494 on average. The four
+  alternate kernels gained 1.28 on Atkinson, 1.44 on Jarvis, 1.30
+  on Stucki and 2.27 on Sierra Lite. No increase in edge, dark
+  or block error. STF Low Asterix rose 33.13 to 46.42 with fewer
+  cyan dots in the shadows. The green strip looks more yellow.
+  STF Low digits and dark digits improved 14.70 to 12.24 and
+  15.05 to 10.66. STF Medium digits tied with high errors.
+- Atari contrast loss increased in one case (STF Medium space3,
+  17.35 to 17.96), excess in five, all-pair MAE in six and RGB MAE
+  in eight. On STE Low ramps S2 rose 2.28 to 18.15 and loss fell
+  10.25 to 3.04. Excess rose 1.24 to 2.47. The gray ramp has
+  conspicuous zigzags. Protecting combined error leaves room to
+  exchange some excess contrast for less loss.
+- Measured child CPU time including startup on the 16 Atari pairs
+  with timing on both sides (fantasy, shooter and chuck29 at four
+  settings plus the alternate kernels). Median time per Degas
+  encode rose from 0.67 to 1.59 seconds. Compilation and other
+  encodes ran concurrently. Keep the gains.
+
+### Verification
+
+- Native Apple Clang Release. Ninja recovered a truncated dependency
+  file. The first build had already begun compiling the CLI before
+  the STF preview correction. The Atari measurements decode its
+  Degas bytes directly. The OCS trials used the updated fit object
+  from the API target with the CLI link command. Rebuilt both targets
+  from the final C++ sources. Rechecked all four alternate-kernel
+  files against the updated CLI preview. Every pixel matched. The
+  locally linked CLI for this check had the same code and constant
+  sections as the final CMake CLI.
+- Replayed the final CLI's 224×144 OCS Best Asterix ILBM against the
+  saved 74.67 trial preview. Verified RGB444, black slot zero and
+  agreement of every CMAP lookup with the chunky index file.
+- Checked ten Atari bypasses including disabled diffusion, opt-checker,
+  Bayer, zero strength or clamp, an external palette, reserves and both
+  monochrome modes. Compared raw files, correcting only the known STE
+  nibble rotation on the baseline. All matched. Independently replayed
+  the eight color files against their final CLI previews.
+- Twelve more files matched the baseline byte for byte. They covered
+  OCS Best with disabled diffusion, locks, reserves, pins or zero
+  strength, Lores monochrome, Sliced and Strips, 64- and 256-color
+  AGA, EHB and MSX2 SCREEN 5. Five CLI/API comparisons at explicit
+  0.67 strength and 0.055 clamp matched, including OCS Best and four
+  Atari kernels. These are parity and bypass checks.
+- All 68 selected CTests passed, including five new regressions,
+  16 ILBM replays (plain and Sliced indexed, DPF, EHB and HAM
+  variants), three default Strips replays (DPF, EHB and HAM6) and
+  four new Degas replays. Also checked the independent Degas decoder
+  on hand-built ascending gray ramps for all eight or sixteen levels.
+- The pre-release comparison snapshots for 6c8eee86 and dfd8ceef
+  matched the committed manifests and recomputed asset digests. The
+  sandbox blocked loopback and the approval request failed. Live URLs
+  on ports 4173 and 4174 remain unverified. The heartbeat wrapper
+  rebuilds both WASM variants and updates the comparison sites after
+  this handoff. The prior SIMD binary occupied 3,630,268 bytes.
+- All 135 survey.py CLI/API comparisons matched on the final Release
+  binaries with the 224×144 Asterix source. That inventory includes
+  HAM6/8, Sliced, Strips and the non-Amiga families. This is smoke
+  coverage. Only the cases measured above and Makena below have
+  new quality data.
+
+### Makena shootout
+
+Only Lores 32 Best changed. Checked the Makena source SHA-1 stamp
+and byte identity of the cached 320×213 target with the previous
+run. Used the tools/shootout PNG command and timer, skipped IFF,
+and used its psnr.py and external SSIMULACRA2 for this row alone.
+S2 rose **60.08 to 60.56**, PSNR fell 22.61 to 22.50 dB and elapsed
+time went from 65.74 to 68.27 seconds across sessions. Verified that
+the external metric inputs equal the native pixels. Strong-edge MAE
+fell 12.728 to 12.668, loss 6.690 to 6.641 and excess 6.039 to 6.027.
+Dark-pair MAE stayed at 10.346. All-pair MAE rose 9.703 to 9.713.
+Checked all 35 README rows in descending S2 order, both narrative
+comparisons and the 13 [CSV entries](shootout.csv). Preserved 12
+unaffected png2amiga rows and all 22 external rows.
+
+### Next steps
+
+- Start with the four-color STF Medium ties. Try replacing the weakest
+  register with one of the eight RGB333 neighbors of a residual
+  centroid. Test the pair of slots with the largest shared residual
+  on the dark digit strokes, then redither with the original kernel.
+  Keep the original result eligible. Include the STE Medium checks.
+- On OCS 32 ramps and STE Low ramps, try damping feedback only on the
+  darker side of a saturated color step. Measure both directions on
+  mirrored crops. Test an excess limit separately from total edge MAE
+  so a reduction in lost contrast cannot hide new ringing. Compare
+  with high-color AGA and two-color regular output on the same inputs.
+- Audit the VGA 6-bit DAC path next. Its plain preview also passes
+  through the chipset-dependent renderer. Decode a register ramp and
+  planar graphics against the CLI and API before trying palette moves.
+  For Sliced and Strips, test a fixed-pattern color change across
+  the actual lifetime of a register, starting with the Lores Asterix
+  and EHB space3 edge regressions. Include Copper replay.

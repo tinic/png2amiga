@@ -830,7 +830,7 @@ PSNR measures per-channel sRGB byte error. The metrics can rank the same
 images differently.
 
 The [13 png2amiga results](experiments/encoding-quality/shootout.csv)
-are from December 13, 2026. The other rows retain their earlier
+are from December 13–14, 2026. The other rows retain their earlier
 measurements on this input. Time covers one PNG preview encode for
 png2amiga. The AGA, plain OCS and Copper results came from different
 sessions. Compare times across sessions with caution.
@@ -872,7 +872,7 @@ entries between rows and Strips can also change them within a row.
 | 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |    49.62 |
 | 🟩 | png2amiga   | EHB (no copper)                   | 24.21     | 61.86       |     1.95 |
 | 🟪 | abc         | SHAM6 (`-floyd`)                  | 26.66     | 60.59       |     1.22 |
-| 🟧 | png2amiga   | lores d=5 + best                  | 22.61     | 60.08       |    65.74 |
+| 🟧 | png2amiga   | lores d=5 + best                  | 22.50     | 60.56       |    68.27 |
 | 🟧 | png2amiga   | lores d=5                         | 23.18     | 58.67       |     2.33 |
 | 🟧 | pngquant    | libimagequant 32 (`--speed 1`)    | 26.08     | 51.14       |     0.48 |
 | 🟩 | ham_convert | EHB (`dither_fs`)                 | 25.82     | 49.68       |     6.06 |

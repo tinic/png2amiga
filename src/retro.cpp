@@ -43,9 +43,7 @@ Color3f spectrum_replacement(Color3f c, OKLab target, bool ste) {
 }
 unsigned hardware_word(Color3f c, bool ste) {
     if (!ste) return palette::linear_to_stf(c);
-    unsigned w = palette::linear_to_ocs(c);
-    // STE channels store the least significant bit in bit 3 of each nibble.
-    return ((w & 0xeee) >> 1) | ((w & 0x111) << 3);
+    return palette::ste_word(palette::linear_to_ocs(c));
 }
 EncodeResult zx(const Image& image, const dither::Settings& settings) {
     constexpr std::size_t W = 256, H = 192;

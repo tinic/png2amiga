@@ -376,8 +376,10 @@ void refine_regular(const Image& source,
                     const dither::Settings& settings,
                     const std::vector<bool>& locked,
                     const Grid& grid,
-                    bool ehb,
-                    bool guard_all) {
+                    RegularSearch search) {
+    const bool ehb = search == RegularSearch::ehb;
+    const bool guard_all = search == RegularSearch::guarded;
+    const bool fixed = search == RegularSearch::fixed_pattern;
     if (source.width() < 8 || source.height() < 8 || colors.size() < 2 ||
         (ehb ? colors.size() != 64 : colors.size() > 256) ||
         output.indices.size() != source.pixels().size())
@@ -386,7 +388,7 @@ void refine_regular(const Image& source,
     const auto method = settings.method;
     const bool no_diffusion = method == M::none;
     const bool large = !ehb && colors.size() > 32;
-    if (no_diffusion && (colors.size() == 2 || large || guard_all)) return;
+    if (no_diffusion && (colors.size() == 2 || large || guard_all || fixed)) return;
     if (!no_diffusion && !regular_diffusion(settings)) return;
 
     ssimulacra2::PrecomputedSource ref;
@@ -401,7 +403,7 @@ void refine_regular(const Image& source,
     auto test = [&](const std::vector<Color3f>& pal, dither::DitherResult r, bool guard = false) {
         auto score = score_indexed(ref, pal, r.indices);
         if (score > best + 0.001f) {
-            // Compare MSX2 against its original RGB333 fit throughout.
+            // Compare Atari and MSX2 against the original fit throughout.
             // On Amiga, anchor each additional search to the prior result.
             if (guard_all) {
                 if (!detail_error(precomputed, pal, r).preserves(*detail_limit)) return;
@@ -418,7 +420,7 @@ void refine_regular(const Image& source,
         }
     };
 
-    if (colors.size() == 2) {
+    if (colors.size() == 2 && !fixed) {
         // Fixed black and white. Color error cannot be represented at any
         // future pixel. Try carrying only luma with either the usual OKLab
         // picker or a midpoint threshold in the same space as the residual.
@@ -610,6 +612,10 @@ void refine_regular(const Image& source,
                     source.pixels()[i], colors[output.indices[i]]);
         }
     };
+    if (fixed) {
+        fit_channels();
+        return;
+    }
     if (large) {
         // The residual-bin exchange below is for at most 32 registers.
         refine_decisions();

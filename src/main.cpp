@@ -10942,13 +10942,8 @@ int run_main(int argc, char* argv[]) {
                                   dith,
                                   std_locked,
                                   palette_pairs::grid_for(chipset, config->mode));
-            if (amiga::is_amiga(config->mode))
-                palette_pairs::refine_regular(*image,
-                                              pal.colors,
-                                              dither_result,
-                                              dith,
-                                              std_locked,
-                                              palette_pairs::grid_for(chipset, config->mode));
+            palette_pairs::finish_plain(
+                *image, pal.colors, dither_result, dith, std_locked, chipset, config->mode);
             pal_span = std::span<const Color3f>(pal.colors);
         }
 
@@ -11061,11 +11056,7 @@ int run_main(int argc, char* argv[]) {
 
         // Render preview before any DPF expansion (combined indices read from
         // the expanded planes would be non-contiguous).
-        preview = pipeline::render_preview(*planes,
-                                           used_palette,
-                                           /*is_ham=*/false,
-                                           config->interlace,
-                                           chipset);
+        preview = pipeline::render_plain_preview(*planes, used_palette, config->mode, chipset);
         if (!preview) {
             std::println(stderr, "Render error: {}", preview.error().message);
             return 1;

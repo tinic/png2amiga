@@ -72,7 +72,9 @@ inline bool regular_diffusion(const dither::Settings& settings) {
             method == M::stucki || method == M::jarvis);
 }
 
-// Plain Amiga and programmable MSX2 modes. Preserve the encode unless a palette
+enum class RegularSearch { indexed, ehb, guarded, fixed_pattern };
+
+// Plain programmable modes. Preserve the encode unless a palette
 // exchange or alternate error transport improves the decoded frame.
 void refine_regular(const Image& source,
                     std::vector<Color3f>& colors,
@@ -80,8 +82,7 @@ void refine_regular(const Image& source,
                     const dither::Settings& settings,
                     const std::vector<bool>& locked,
                     const Grid& grid,
-                    bool ehb = false,
-                    bool guard_all = false);
+                    RegularSearch search = RegularSearch::indexed);
 
 namespace grids {
 inline Color3f snap_ocs(Color3f c) { return palette::quantize_to_ocs(c); }
@@ -105,7 +106,7 @@ inline int code_bgr555(Color3f c) { return console_color::to_bgr555_word(c); }
 inline constexpr Grid kOcs{grids::snap_ocs, grids::code_ocs, 1.f / 15};
 inline constexpr Grid kAga{grids::snap_aga, grids::code_aga, 1.f / 255};
 inline constexpr Grid kThomson{grids::snap_thomson, thomson_code};
-inline constexpr Grid kStf{grids::snap_stf, grids::code_stf};
+inline constexpr Grid kStf{grids::snap_stf, grids::code_stf, 1.f / 7};
 inline constexpr Grid kVga{grids::snap_vga, grids::code_vga};
 inline constexpr Grid kEga{grids::snap_ega, grids::code_ega};
 inline constexpr Grid kBgr555{grids::snap_bgr555, grids::code_bgr555};
@@ -115,6 +116,20 @@ inline Grid grid_for(amiga::Chipset chipset, amiga::Mode mode = amiga::Mode::lor
     if (amiga::is_vga(mode)) return kVga;
     if (amiga::is_ega(mode)) return kEga;
     return chipset == amiga::Chipset::aga ? kAga : kOcs;
+}
+// Both the native CLI and API finish the same automatic palette here.
+inline void finish_plain(const Image& source,
+                         std::vector<Color3f>& colors,
+                         dither::DitherResult& output,
+                         const dither::Settings& settings,
+                         const std::vector<bool>& locked,
+                         amiga::Chipset chipset,
+                         amiga::Mode mode) {
+    if (amiga::is_amiga(mode))
+        refine_regular(source, colors, output, settings, locked, grid_for(chipset, mode));
+    else if (amiga::is_atari(mode) && !amiga::is_atari_hi(mode) && chipset == amiga::Chipset::ocs)
+        refine_regular(source, colors, output, settings, locked, grid_for(chipset, mode),
+                       RegularSearch::guarded);
 }
 // Single-palette modes whose plain encode is `dither::apply` on a chosen
 // palette: these run joint_refit + refine after the first dither.

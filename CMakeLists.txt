@@ -3050,6 +3050,17 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/fantasy.png --out out.iff --score-min 37.0
             -- --mode hires --depth 4)
+    # OCS Best channel fit. This native 96x64 crop scored 79.05 before fitting.
+    add_test(NAME "output-score-regular-best-channels"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/asterix.png --out out.iff --score-min 79.12
+            -- --mode lores --depth 5 --best --crop 720,496,96,64 --no-scale)
+    foreach(mode IN ITEMS stf-low stf-med ste-low ste-med)
+        add_test(NAME "degas-replay-${mode}"
+            COMMAND ${PNG2AMIGA_PYTHON} -B
+                ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_degas.py
+                $<TARGET_FILE:png2amiga> ${mode})
+    endforeach()
     add_test(NAME indexed-channel-detail
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_channels.py

@@ -1,5 +1,5 @@
 #include "degas.hpp"
-#include "color_space.hpp"
+#include "palette.hpp"
 
 #include <fstream>
 
@@ -10,29 +10,6 @@ namespace png2amiga::degas {
 //   Byte 2-33:    Palette (16 entries, 2 bytes each, big-endian)
 //   Byte 34-32033: Bitplane data (32000 bytes, word-interleaved)
 // Total: 32034 bytes always.
-
-// STE palette word: 4-bit-per-channel with "twisted" bit order.
-// Hardware stores each nibble as: bit3=LSB, bits2-0=upper 3 bits.
-// So value 0bABCD becomes 0bBCDA in hardware register.
-std::uint16_t to_ste_palette_word(Color3f color) {
-    auto srgb = color_space::linear_to_srgb(color).clamped();
-    auto r4 = static_cast<unsigned>(srgb.r * 15.0f + 0.5f) & 0xF;
-    auto g4 = static_cast<unsigned>(srgb.g * 15.0f + 0.5f) & 0xF;
-    auto b4 = static_cast<unsigned>(srgb.b * 15.0f + 0.5f) & 0xF;
-    // Twist: ABCD -> BCDA
-    auto twist = [](unsigned v) -> unsigned {
-        return ((v & 0x7) << 1) | ((v >> 3) & 1);
-    };
-    return static_cast<std::uint16_t>((twist(r4) << 8) | (twist(g4) << 4) | twist(b4));
-}
-
-std::uint16_t to_stf_palette_word(Color3f color) {
-    auto srgb = color_space::linear_to_srgb(color).clamped();
-    auto r3 = static_cast<unsigned>(srgb.r * 7.0f + 0.5f) & 0x7;
-    auto g3 = static_cast<unsigned>(srgb.g * 7.0f + 0.5f) & 0x7;
-    auto b3 = static_cast<unsigned>(srgb.b * 7.0f + 0.5f) & 0x7;
-    return static_cast<std::uint16_t>((r3 << 8) | (g3 << 4) | b3);
-}
 
 Result<std::vector<std::uint8_t>> encode(const bitplane::BitplaneData& planes,
                                          std::span<const Color3f> palette,
@@ -60,8 +37,8 @@ Result<std::vector<std::uint8_t>> encode(const bitplane::BitplaneData& planes,
 
     // Palette: 16 entries, 2 bytes each (big-endian)
     for (std::size_t i = 0; i < 16 && i < palette.size(); ++i) {
-        auto word = is_stf ? to_stf_palette_word(palette[i])
-                           : to_ste_palette_word(palette[i]);  // STE: 12-bit twisted encoding
+        auto word = is_stf ? palette::linear_to_stf(palette[i])
+                           : palette::ste_word(palette::linear_to_ocs(palette[i]));
         out[2 + i * 2] = static_cast<std::uint8_t>(word >> 8);
         out[2 + i * 2 + 1] = static_cast<std::uint8_t>(word & 0xFF);
     }

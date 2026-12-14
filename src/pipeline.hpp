@@ -253,6 +253,16 @@ Result<Image> render_preview(const bitplane::BitplaneData& planes,
                              const std::vector<std::vector<Color3f>>* scanline_palettes = nullptr,
                              std::size_t sliced_changes_per_line = 0);
 
+// The STF palette is already on its RGB333 grid. Applying the OCS
+// preview snap again changes the colors relative to the Degas registers.
+inline Result<Image> render_plain_preview(const bitplane::BitplaneData& planes,
+                                          std::span<const Color3f> palette,
+                                          amiga::Mode mode,
+                                          amiga::Chipset chipset) {
+    if (amiga::is_stf(mode)) return bitplane::render(planes, palette);
+    return render_preview(planes, palette, /*is_ham=*/false, /*is_lace=*/false, chipset);
+}
+
 // Build a deterministically jittered copy of `source` (per-pixel
 // hash-based perturbation, ±0.5*amplitude/255 per channel). Used by
 // best_sweep to give an encoder a different median-cut basin per

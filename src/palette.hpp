@@ -125,6 +125,12 @@ constexpr AGA_HiLo linear_to_aga_hilo(Color3f color) noexcept {
 }
 
 // ---------------------------------------------------------------------------
+// STE retains the ST's three high bits at the bottom of each nibble.
+// Put the extra low bit in bit 3, leaving the other channels untouched.
+constexpr std::uint16_t ste_word(std::uint16_t rgb12) noexcept {
+    return static_cast<std::uint16_t>(((rgb12 & 0xeee) >> 1) | ((rgb12 & 0x111) << 3));
+}
+
 // Atari STF 9-bit color: 3 bits per channel (0-7), 512 possible colors
 // Stored as 0x0RGB where each nibble is 0-7
 // ---------------------------------------------------------------------------

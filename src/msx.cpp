@@ -112,7 +112,7 @@ Result<EncodeResult> encode(const Image& image, amiga::Mode mode,
             // introducing bright dots in shadows. Protect the original fit.
             if (palette_pairs::regular_diffusion(settings))
                 palette_pairs::refine_regular(image, out.palette, d, settings, {}, kRgb333,
-                                              /*ehb=*/false, /*guard_all=*/true);
+                                              palette_pairs::RegularSearch::guarded);
             auto base = palette_address(screen);
             for (std::size_t i = 0; i < out.palette.size(); ++i) {
                 auto c = out.palette[i];

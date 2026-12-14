@@ -952,11 +952,7 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
         if (!bp_res) return std::unexpected{bp_res.error()};
         out.planes = *std::move(bp_res);
         std::vector<Color3f> pal_view(out.pal.colors.begin(), out.pal.colors.end());
-        auto pv = pipeline::render_preview(out.planes,
-                                           pal_view,
-                                           /*is_ham=*/false,
-                                           /*is_lace=*/false,
-                                           chipset);
+        auto pv = pipeline::render_plain_preview(out.planes, pal_view, mode, chipset);
         if (!pv) return std::unexpected{pv.error()};
         out.rendered = *std::move(pv);
         return out;
@@ -1076,13 +1072,8 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
             /*concurrent=*/true);
         palette_pairs::refine(
             img, out.pal.colors, dr, dith, out.locked_mask, palette_pairs::grid_for(chipset, mode));
-        if (amiga::is_amiga(mode))
-            palette_pairs::refine_regular(img,
-                                          out.pal.colors,
-                                          dr,
-                                          dith,
-                                          out.locked_mask,
-                                          palette_pairs::grid_for(chipset, mode));
+        palette_pairs::finish_plain(
+            img, out.pal.colors, dr, dith, out.locked_mask, chipset, mode);
         pal_span = std::span<const Color3f>(out.pal.colors);
     }
     out.indices = std::move(dr.indices);
@@ -1115,11 +1106,7 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
 
     auto pal_view = std::vector<Color3f>(
         out.pal.colors.begin(), out.pal.colors.begin() + static_cast<std::ptrdiff_t>(out.pal_size));
-    auto pv = pipeline::render_preview(out.planes,
-                                       pal_view,
-                                       /*is_ham=*/false,
-                                       /*is_lace=*/false,
-                                       chipset);
+    auto pv = pipeline::render_plain_preview(out.planes, pal_view, mode, chipset);
     if (!pv) return std::unexpected{pv.error()};
     out.rendered = *std::move(pv);
     return out;
@@ -4242,7 +4229,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                               dith,
                                               base_locked,
                                               palette_pairs::kOcs,
-                                              true);
+                                              palette_pairs::RegularSearch::ehb);
                 base_pal.colors.assign(ehb_pal.colors.begin(), ehb_pal.colors.begin() + 32);
             }
         }
@@ -5295,6 +5282,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                         return a.s2 < b.s2;
                     });
                 PipelineResult result;
+                float total_error;
                 if (win->kind == K_POP) {
                     auto enc = bitplane::encode(
                         pop->indices, image->width(), image->height(), depth);
@@ -5303,7 +5291,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                     result.planes = std::move(*enc);
                     result.palette = std::move(pop->palette.colors);
                     result.indices = std::move(pop->indices);
-                    result.finalize_psnr(*image, pop->total_error);
+                    total_error = pop->total_error;
                 } else if (win->kind == K_SEED) {
                     std::vector<Color3f> pal_keep(
                         seed_keep->pal.colors.begin(),
@@ -5313,7 +5301,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                     result.planes = std::move(seed_keep->planes);
                     result.palette = std::move(pal_keep);
                     result.indices = std::move(seed_keep->indices);
-                    result.finalize_psnr(*image, seed_keep->total_error);
+                    total_error = seed_keep->total_error;
                 } else {  // K_SWEEP / K_PLAIN
                     auto& t = win->kind == K_SWEEP ? *sweep : *plain;
                     std::vector<Color3f> pal_keep(t.pal.colors.begin(),
@@ -5323,8 +5311,29 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                     result.planes = std::move(t.planes);
                     result.palette = std::move(pal_keep);
                     result.indices = std::move(t.indices);
-                    result.finalize_psnr(*image, t.total_error);
+                    total_error = t.total_error;
                 }
+                // Plain already had its channel fit. The population and
+                // jitter winners can still improve without disturbing a
+                // single bitplane or rerunning the diffusion sweep.
+                if ((win->kind == K_POP || win->kind == K_SWEEP) && depth >= 2 &&
+                    !has_transparency && options.reserves.empty() && options.locks.empty() &&
+                    options.pins.empty() && palette_pairs::regular_diffusion(base_dith)) {
+                    dither::DitherResult frame{std::move(result.indices), total_error};
+                    palette_pairs::refine_regular(*image,
+                                                  result.palette,
+                                                  frame,
+                                                  base_dith,
+                                                  {options.lock_color0},
+                                                  palette_pairs::kOcs,
+                                                  palette_pairs::RegularSearch::fixed_pattern);
+                    result.indices = std::move(frame.indices);
+                    total_error = frame.total_error;
+                    auto pixels = result.rendered.pixels();
+                    for (std::size_t i = 0; i < pixels.size(); ++i)
+                        pixels[i] = result.palette[result.indices[i]];
+                }
+                result.finalize_psnr(*image, total_error);
                 result.mode = mode;
                 result.hires = compound_hires || mp_curr.is_hires;
                 result.interlace = options.interlace;
@@ -5832,11 +5841,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
     // direct color preview. (After expansion the "combined" indices read
     // from all planes would be non-contiguous, so render the unexpanded
     // image then transform the planes/palette to their final DPF layout.)
-    auto preview = pipeline::render_preview(*planes,
-                                            used_palette,
-                                            /*is_ham=*/false,
-                                            options.interlace,
-                                            chipset);
+    auto preview = pipeline::render_plain_preview(*planes, used_palette, mode, chipset);
 
     // Dual-playfield expansion: place the encoded N-plane image into the
     // even hardware planes (PF2), leave the odd planes (PF1) zeroed, and
