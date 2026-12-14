@@ -376,7 +376,8 @@ void refine_regular(const Image& source,
                     const dither::Settings& settings,
                     const std::vector<bool>& locked,
                     const Grid& grid,
-                    bool ehb) {
+                    bool ehb,
+                    bool guard_all) {
     if (source.width() < 8 || source.height() < 8 || colors.size() < 2 ||
         (ehb ? colors.size() != 64 : colors.size() > 256) ||
         output.indices.size() != source.pixels().size())
@@ -385,7 +386,7 @@ void refine_regular(const Image& source,
     const auto method = settings.method;
     const bool no_diffusion = method == M::none;
     const bool large = !ehb && colors.size() > 32;
-    if (no_diffusion && (colors.size() == 2 || large)) return;
+    if (no_diffusion && (colors.size() == 2 || large || guard_all)) return;
     if (!no_diffusion && !regular_diffusion(settings)) return;
 
     ssimulacra2::PrecomputedSource ref;
@@ -396,12 +397,15 @@ void refine_regular(const Image& source,
     if (!no_diffusion) precomputed.build(source);
     float edge_limit = -1;
     std::optional<DetailError> detail_limit;
+    if (guard_all) detail_limit = detail_error(precomputed, colors, output);
     auto test = [&](const std::vector<Color3f>& pal, dither::DitherResult r, bool guard = false) {
         auto score = score_indexed(ref, pal, r.indices);
         if (score > best + 0.001f) {
-            // Anchor the new trials to the previous search result. Compute
-            // the limit only on an S2 win and never relax it between trials.
-            if (guard) {
+            // Compare MSX2 against its original RGB333 fit throughout.
+            // On Amiga, anchor each additional search to the prior result.
+            if (guard_all) {
+                if (!detail_error(precomputed, pal, r).preserves(*detail_limit)) return;
+            } else if (guard) {
                 if (edge_limit < 0)
                     edge_limit = detail_error(precomputed, colors, output).edge_mae + 0.05f;
                 const auto error = detail_error(precomputed, pal, r);
@@ -540,13 +544,13 @@ void refine_regular(const Image& source,
 
         // Protect the previous result even if it improved on the first
         // fit's edge error. Never move the ceiling up between searches.
-        if (!large) {
+        if (!large && !guard_all) {
             // At 16 colors a remapped dark register can introduce a
             // bright speck even when the average edge error decreases.
             // Protect shadow contrast, allowing shifts in block means.
             detail_limit = detail_error(precomputed, colors, output);
             detail_limit->blocks = std::numeric_limits<std::int64_t>::max();
-        } else {
+        } else if (large) {
             if (edge_limit >= 0) {
                 const auto error = detail_error(precomputed, colors, output);
                 edge_limit = std::min(edge_limit, error.edge_mae + 0.05f);
@@ -569,9 +573,47 @@ void refine_regular(const Image& source,
             fit(separate, true);
         }
     };
+    // Once diffusion has placed the dots, a small change to an ink can
+    // improve a stroke without disturbing the error stream downstream.
+    // Keep the winning index map, including the requested kernel's pattern.
+    auto fit_channels = [&] {
+        const float tick = grid.channel_step;
+        if (ehb || tick <= 0) return;
+        const auto limit = detail_error(precomputed, colors, output);
+        const auto start = best;
+        std::array<bool, 256> used{};
+        for (auto k : output.indices) used[k] = true;
+        for (std::size_t k = 0; k < colors.size(); ++k) {
+            if (!used[k] || (k < locked.size() && locked[k])) continue;
+            for (auto step : {Color3f{tick, 0, 0}, Color3f{0, tick, 0}, Color3f{0, 0, tick}}) {
+                const auto rgb = linear_to_srgb(colors[k]);
+                auto chosen = colors[k];
+                for (float sign : {-1.f, 1.f}) {
+                    auto next = grid.snap(color_space::srgb_to_linear((rgb + step * sign).clamped()));
+                    if (std::find(colors.begin(), colors.end(), next) != colors.end()) continue;
+                    colors[k] = next;
+                    if (detail_error(precomputed, colors, output).preserves(limit)) {
+                        const auto score = score_indexed(ref, colors, output.indices);
+                        if (score > best + 0.001f) {
+                            best = score;
+                            chosen = next;
+                        }
+                    }
+                    colors[k] = chosen;
+                }
+            }
+        }
+        if (best > start) {
+            output.total_error = 0;
+            for (std::size_t i = 0; i < output.indices.size(); ++i)
+                output.total_error += color_space::perceptual_distance_sq(
+                    source.pixels()[i], colors[output.indices[i]]);
+        }
+    };
     if (large) {
         // The residual-bin exchange below is for at most 32 registers.
         refine_decisions();
+        fit_channels();
         return;
     }
 
@@ -644,5 +686,6 @@ void refine_regular(const Image& source,
         if (ehb) transport(3, 0.9f, false, 0.75f);
     }
     if (n >= 8) refine_decisions();
+    fit_channels();
 }
 }  // namespace png2amiga::palette_pairs

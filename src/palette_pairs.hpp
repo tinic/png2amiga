@@ -46,6 +46,7 @@ inline int thomson_code(Color3f c) {
 struct Grid {
     Color3f (*snap)(Color3f);
     int (*code)(Color3f);
+    float channel_step{};  // sRGB spacing for the optional fixed-pattern search
 };
 
 // Compare only frames of the same source. Dark-pair and block counts
@@ -71,7 +72,7 @@ inline bool regular_diffusion(const dither::Settings& settings) {
             method == M::stucki || method == M::jarvis);
 }
 
-// Plain Amiga modes only. Preserve the existing encode unless a palette
+// Plain Amiga and programmable MSX2 modes. Preserve the encode unless a palette
 // exchange or alternate error transport improves the decoded frame.
 void refine_regular(const Image& source,
                     std::vector<Color3f>& colors,
@@ -79,7 +80,8 @@ void refine_regular(const Image& source,
                     const dither::Settings& settings,
                     const std::vector<bool>& locked,
                     const Grid& grid,
-                    bool ehb = false);
+                    bool ehb = false,
+                    bool guard_all = false);
 
 namespace grids {
 inline Color3f snap_ocs(Color3f c) { return palette::quantize_to_ocs(c); }
@@ -100,8 +102,8 @@ inline int code_ega(Color3f c) { return palette::linear_to_ega(c); }
 inline Color3f snap_bgr555(Color3f c) { return console_color::bgr555_quantize(c); }
 inline int code_bgr555(Color3f c) { return console_color::to_bgr555_word(c); }
 }  // namespace grids
-inline constexpr Grid kOcs{grids::snap_ocs, grids::code_ocs};
-inline constexpr Grid kAga{grids::snap_aga, grids::code_aga};
+inline constexpr Grid kOcs{grids::snap_ocs, grids::code_ocs, 1.f / 15};
+inline constexpr Grid kAga{grids::snap_aga, grids::code_aga, 1.f / 255};
 inline constexpr Grid kThomson{grids::snap_thomson, thomson_code};
 inline constexpr Grid kStf{grids::snap_stf, grids::code_stf};
 inline constexpr Grid kVga{grids::snap_vga, grids::code_vga};

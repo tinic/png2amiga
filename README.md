@@ -286,6 +286,12 @@ giving color errors more weight than brightness errors when choosing
 the next register. This can preserve fine lines and dark texture at
 the cost of slower encoding and sometimes greater per-channel color error.
 
+For 4–256 colors, the final diffusion pass holds the pixel indices fixed
+and tries moving each used, unlocked red, green and blue channel by one
+hardware level. A move must improve SSIMULACRA2 without increasing average
+strong-edge, shadow or 8×8 brightness error. Individual edges can still
+lose or gain contrast. The extra scoring takes longer on large palettes.
+
 Locked colors stay fixed. The extra diffusion search skips fixed palettes,
 reserves, transparency, Sliced and Strips. When comparing regular modes
 in the browser, check both switches after selecting an example.
@@ -399,6 +405,9 @@ SCREEN 2 reuses the Thomson color-pair optimizer and supports `--cell-refine`.
 Its transparent ink 0 is replaced with opaque black ink 1. The MSX1 RGB preview
 uses a conventional TMS9918 approximation; analog colors vary between machines.
 MSX2 palettes use RGB333, and SCREEN 8 uses the V9938 blue levels 0, 2, 4, 7.
+SCREEN 5–7 also try the [indexed diffusion search](#automatic-palette-fitting-and-diffusion)
+on their programmable registers, checking edge, shadow and local brightness
+error against the original fit before accepting a new palette or pattern.
 All modes accept the existing dithering controls, including `--dither opt-checker`.
 `--best` and external palette/slot overrides are not supported in these modes.
 
@@ -840,8 +849,8 @@ entries between rows and Strips can also change them within a row.
 
 |     | Encoder     | Mode                              | PSNR (dB) | SSIMULACRA2 | Time (s) |
 |:---:|-------------|-----------------------------------|----------:|------------:|---------:|
-| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.11     | **86.87**   |    16.08 |
-| 🟦 | png2amiga   | lores d=8 AGA                     | 29.19     | 86.75       |     6.06 |
+| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.10     | **87.54**   |    38.85 |
+| 🟦 | png2amiga   | lores d=8 AGA                     | 29.19     | 87.32       |    17.66 |
 | 🟦 | pngquant    | libimagequant 256 (`--speed 1`)   | 33.61     | 80.13       |     0.06 |
 | 🟦 | ffmpeg      | 256 (`palettegen`+FS)†            | 31.18     | 78.61       |     0.06 |
 | 🟪 | png2amiga   | HAM6 + sliced + strips            | 32.06     | 76.89       |    48.09 |
@@ -863,8 +872,8 @@ entries between rows and Strips can also change them within a row.
 | 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |    49.62 |
 | 🟩 | png2amiga   | EHB (no copper)                   | 24.21     | 61.86       |     1.95 |
 | 🟪 | abc         | SHAM6 (`-floyd`)                  | 26.66     | 60.59       |     1.22 |
-| 🟧 | png2amiga   | lores d=5 + best                  | 22.61     | 60.08       |    65.28 |
-| 🟧 | png2amiga   | lores d=5                         | 23.33     | 57.53       |     1.40 |
+| 🟧 | png2amiga   | lores d=5 + best                  | 22.61     | 60.08       |    65.74 |
+| 🟧 | png2amiga   | lores d=5                         | 23.18     | 58.67       |     2.33 |
 | 🟧 | pngquant    | libimagequant 32 (`--speed 1`)    | 26.08     | 51.14       |     0.48 |
 | 🟩 | ham_convert | EHB (`dither_fs`)                 | 25.82     | 49.68       |     6.06 |
 | 🟧 | ham_convert | ocs32 (`dither_fs`)               | 24.42     | 37.70       |     6.08 |
@@ -877,9 +886,9 @@ entries between rows and Strips can also change them within a row.
 | 🟧 | gifsicle    | 32 (`--dither floyd-steinberg`)†  | 20.84     | 15.70       |     0.18 |
 
 † These entries use unconstrained palettes. At 32 colors,
-plain png2amiga scores 57.53 SSIMULACRA2 and 23.33 dB PSNR,
+plain png2amiga scores 58.67 SSIMULACRA2 and 23.18 dB PSNR,
 compared with 51.14 and 26.08 dB for pngquant. At 256 colors, png2amiga
-AGA Best scores 86.87 and 29.11 dB,
+AGA Best scores 87.54 and 29.10 dB,
 compared with 80.13 and 33.61 dB for pngquant.
 
 (Tools not included: `pngnq-s9` — sources broken at all known

@@ -28,7 +28,7 @@ Color3f rgb3(int r, int g, int b) {
 }
 Color3f snap_rgb3(Color3f c) { return rgb3(channel(c.r), channel(c.g), channel(c.b)); }
 int code_rgb3(Color3f c) { return (channel(c.r) << 6) | (channel(c.g) << 3) | channel(c.b); }
-constexpr palette_pairs::Grid kRgb333{snap_rgb3, code_rgb3};
+constexpr palette_pairs::Grid kRgb333{snap_rgb3, code_rgb3, 1.f / 7};
 std::size_t palette_address(int screen) { return screen == 7 ? 0xfa80 : 0x7680; }
 std::size_t frame_size(int screen) {
     if (screen == 2) return 0x3800;
@@ -108,6 +108,11 @@ Result<EncodeResult> encode(const Image& image, amiga::Mode mode,
             };
             palette_pairs::joint_refit(image, out.palette, d, {}, kRgb333, false, encode, true);
             palette_pairs::refine_with(image, out.palette, d, {}, kRgb333, encode, true);
+            // The large RGB333 steps can improve the frame score while
+            // introducing bright dots in shadows. Protect the original fit.
+            if (palette_pairs::regular_diffusion(settings))
+                palette_pairs::refine_regular(image, out.palette, d, settings, {}, kRgb333,
+                                              /*ehb=*/false, /*guard_all=*/true);
             auto base = palette_address(screen);
             for (std::size_t i = 0; i < out.palette.size(); ++i) {
                 auto c = out.palette[i];

@@ -1245,3 +1245,263 @@ fantasy. The crops are saved alongside the other review files.
   Mode 1 try grouping dark errors by source step size, so a reduction
   on smooth gradients cannot hide extra noise in faint repeated checks.
   Compare CPC Plus and the two-ink Thomson mode with the same fixture.
+
+## 2026-12-13 · Fitting the colors of a finished diffusion pattern
+
+Start at dfd8ceef (encoder 54302d16). The previous wrapper finished
+its web build, manifest check and push. In regular indexed output the
+existing pair and joint fits regenerate the index map after each palette
+change. A single register change can move dots far from the feature
+that motivated the change. Test fitting the final hardware colors while
+holding the selected diffusion pattern fixed. Check strong steps, dark
+texture and local brightness against that same winner. Start with Hires
+16 Asterix, Lores 32 ramps and high-color AGA.
+
+### Development trials
+
+- For each unlocked register, try the 27 combinations of staying put
+  or moving one hardware level in each channel. Estimate the change in
+  squared sRGB error from the assigned pixels, mean color in each 8×8
+  block and luma differences on strong steps. Choose all register changes
+  independently, then score them together. Screen weights 0, 4 and 32
+  on the block and step terms, and half or full residual correction.
+  On eight crops each at 4, 8, 16, 32, 64 and 256 colors, 21 of 48 had
+  at least one S2 win. Requiring no increase in strong-edge, dark-pair
+  or block-mean MAE left six. No 16- or 32-color win survived. On the
+  32-color ramps crop one variant cut excess contrast from 4.27 to
+  1.81 but lost 0.022 S2. Reject this simultaneous update.
+- Instead keep the map fixed and score one channel at a time, as in
+  the earlier HAM6 Best experiment. Visit used, unlocked registers
+  in palette order. Try each RGB channel one hardware level down and
+  up from its starting value, skipping duplicates. Keep a move only
+  above +0.001 decoded S2 with edge, dark and block error no higher
+  than before the sweep. Recompute the reported perceptual error
+  from the final displayed colors. The full Hires Asterix image gained
+  0.412 S2 and edge error fell by 0.098. The center crop still tied.
+- The AGA test used 64, 128 and 256 colors on Asterix, space3 and
+  the digit target. All nine improved, from +0.45 to +0.92 S2. At
+  256 colors on space3, 1,207 changes reached scoring and 239 were
+  accepted. This is substantially more work than on the OCS palette.
+  Reuse the prepared S2 reference. A future optimization could update
+  only the detail sums of blocks and steps that touch the current
+  index, checking the exact totals against a full recomputation.
+- MSX2 SCREEN 5–7 use the joint and pair fits on RGB333 registers.
+  The plain Amiga exchange and diffusion search also works on that
+  grid. Before channel fitting, the unguarded search improved 11 of
+  12 full examples with one tie. On SCREEN 5 Asterix, S2 rose 53.39
+  to 53.74 but edge error increased 17.75 to 18.13. On fantasy it
+  gained 6.74 but increased dark error. Require every new MSX2 trial
+  to preserve the original edge, dark and local brightness errors.
+  Then anchor channel moves to the surviving winner. Use 1/7 steps,
+  compared with 1/15 on OCS and 1/255 on AGA. Leave SCREEN 2 cells
+  and the SCREEN 8 fixed GGGRRRBB palette unchanged.
+
+### Native detail
+
+The first [41 paired crops](channels-detail.csv) use identical unscaled, opaque
+224×144 RGB inputs, Floyd–Steinberg and the same seven center crops
+plus detail_fixture.py at each of 4, 8, 16 and 32 colors. At each of
+64, 128 and 256 use Asterix, space3 and the fixture. Hires at 16,
+Lores otherwise. Reuse matching decoded baselines from the directional,
+AGA and ink experiments after checking source pixels and all local
+metrics. Use the starting Release CLI for the others. Kept the native
+sources and previews in `build/encoding-quality/dfd8ceef-channels`
+locally. Recomputed all metrics with details.py from the saved previews.
+Nine analytical tests passed.
+
+| Colors | Wins / cases | Mean ΔS2 | Δ edge MAE | Δ loss | Δ excess | Δ dark MAE | Δ block MAE | Δ RGB MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4–32 | 15 / 32 | +0.205 | −0.310 | −0.175 | −0.135 | −0.118 | −0.033 | +0.083 |
+| 64–256 | 9 / 9 | +0.611 | −0.010 | −0.016 | +0.006 | −0.003 | −0.001 | +0.016 |
+
+- Include ties in the means. Omit empty dark masks from dark means.
+  No crop increased strong-edge, dark-pair or block MAE. Contrast
+  loss rose in seven, excess in twelve, all-pair error in ten and RGB
+  MAE in 21. On 32-color Asterix, S2 rose 71.67 to 72.85 and block
+  error fell 0.61 to 0.57. The dots remain visible in the red fill.
+  Hires fantasy recovered some local brightness (1.081 to 1.052)
+  while RGB MAE rose from 9.46 to 9.60.
+- At eight colors the fixture gained 1.76 S2. Step error fell from
+  14.66 to 14.39 on digits, 15.10 to 14.89 on horizontal rules,
+  13.91 to 13.75 on vertical rules and 16.61 to 16.24 on checks.
+  Dark digits improved from 5.74 to 5.62. Dark checks stayed at 5.61
+  and remain hard to read. A blue tint is visible in the midtones.
+  RGB MAE rose from 10.26 to 10.61. Hires digits went the other way
+  (6.83 to 6.86) despite the better frame score. At AGA 64, digits
+  rose from 2.35 to 2.38 and horizontal rules from 1.45 to 1.48.
+  At AGA 256, vertical rules fell from 0.81 to 0.80. Dark digits,
+  rules and checks all tied there.
+- Lores 32 ramps rose from 66.53 to 66.55 and block error fell from
+  0.80 to 0.76. Excess stayed at 4.27. In a separate decoded PNG
+  experiment try moving both (238,17,0) and (204,0,0) to other nearby
+  grid colors. Combine red levels 221/238/255 and 204/221 respectively
+  with green and blue 0/17. Require distinct new colors and both
+  entries to change. Of 33 pairs passing the three guards, the best
+  scored 66.51 with 1.81 edge error using (238,0,0) and (204,0,17).
+  The same CLI --score-vs comparison on the unmodified PNG gave
+  66.54. Use that control for this test since decoding the bytes back
+  to linear RGB changes the last decimal. Reject the paired update.
+
+### Other kernels and MSX2 detail
+
+The last ten rows of channels-detail.csv add five more Amiga settings
+and five native MSX2 cases. Checked all saved previews again. Alternated
+CLI order and measured child CPU time for one PNG including startup.
+Builds ran concurrently. Median CPU time rose from 1.31 to 1.48 s on
+these Amiga crops and 0.64 to 1.55 s on MSX2. This small timing sample
+does not include AGA 128 or 256.
+
+- Hires 16 Jarvis space3 gained 0.50, Lores 32 Stucki Asterix 0.18,
+  Lores 8 Atkinson chuck29 1.03 and AGA 64 Jarvis fantasy 0.41 S2.
+  Lores four-color Sierra Lite shooter tied. On chuck29 the three
+  dark pairs still have large error (41.36 to 38.95). All-pair
+  error increased from 10.52 to 10.70 on this crop.
+- For MSX2 use 256×212 center crops on SCREEN 5. Reflect the fixture
+  at the right and bottom edges to fill 256×212 on SCREEN 5 and
+  512×212 on SCREEN 6 and 7. Measure regions on the original upper
+  left 224×144. The encoder includes partial bottom blocks by area,
+  whereas details.py reports only complete blocks.
+- SCREEN 5 Asterix gained 10.37 S2. Strong-edge error fell 18.16 to
+  13.98, with less loss but more excess (6.53 to 6.83). Dark error
+  fell 8.53 to 3.53. The pale fill on the left has more dots and
+  the bottom green strip looks darker. Fantasy tied. SCREEN 5 digits
+  gained 10.43 S2. All eight region measurements improved, including
+  dark digits (20.75 to 16.24) and dark checks (28.26 to 21.29).
+  A dark teal background is visible in place of gray.
+- SCREEN 6 digits tied. On SCREEN 7 they gained 7.04 S2. The four
+  dark regions improved but the four brighter regions worsened.
+  Digit error rose 14.42 to 14.59 and checks 15.24 to 15.28. RGB
+  MAE rose 14.20 to 14.70. A guard on the combined average does
+  not guarantee preservation of each feature.
+
+### Full frames
+
+[69 paired encodes](channels.csv) at default geometry. The first 57 are
+held-out Amiga frames using the same files and flags as regular.csv
+(four colors), directional.csv (8 and 32), ink.csv (16) and aga.csv
+(64–256). Reuse the latest matching candidate column in each case.
+For AGA use the first three sorted filenames at each depth. Compare
+with the Release channel trial. The integrated version also recomputes
+the reported quantization error after a change. That update does not
+change the preview. The final 12 rows are MSX2 development examples
+using the starting binary and the integrated guarded search.
+
+| Mode | Wins / cases | Mean ΔS2 |
+| --- | ---: | ---: |
+| Lores 4 | 2 / 8 | +0.083 |
+| Lores 8 | 6 / 8 | +0.498 |
+| Hires 16 | 5 / 8 | +0.353 |
+| Lores 32 | 6 / 8 | +0.290 |
+| Lores 16 Atkinson | 4 / 8 | +0.471 |
+| Lores 16 Sierra Lite | 3 / 8 | +0.246 |
+| Lores AGA 64 | 3 / 3 | +0.557 |
+| Lores AGA 128 | 3 / 3 | +0.717 |
+| Lores AGA 256 | 3 / 3 | +0.753 |
+| MSX2 SCREEN 5 | 3 / 4 | +4.393 |
+| MSX2 SCREEN 6 | 4 / 4 | +2.358 |
+| MSX2 SCREEN 7 | 3 / 4 | +1.723 |
+
+Rows without a named kernel use Floyd–Steinberg. No losses at CLI precision.
+Across the held-out images the mean was +0.379 and median +0.27 S2.
+On 0376 Hires rose 22.94 to 24.64 and Atkinson 31.00 to 32.71.
+On MSX2 space3 gained 12.11 on SCREEN 5 and 5.01 on SCREEN 6.
+The latter still scored −48.50. On SCREEN 7 fantasy gained 6.57.
+Asterix on SCREEN 5 gained 0.60 with the guard, more than the
+unguarded trial. Keeping a different intermediate palette changed
+subsequent searches.
+
+### Scope and verification
+
+- Code inspection places the new Amiga sweep after the existing
+  searches for plain, opaque automatic indexed output. It excludes
+  EHB and leaves monochrome, HAM6/8, Sliced and Strips untouched.
+  For MSX2 the extra search runs after the earlier RGB333 fit and
+  before VRAM packing. The same positive-strength, positive-clamp
+  checks apply to the five diffusion methods. No mode dispatch change.
+- The eight-color fixture regression failed on the baseline and passed
+  after the change. Independently decoded six integrated CLI ILBMs
+  with the bitplane reader against saved trial pixels. Checked 8–256
+  colors including Hires 16. Also replayed the BLOAD screen files on
+  space3 for SCREEN 5, 6 and 7. Parsed the end address, palette bits
+  and packed indices and compared each RGB byte to the native preview.
+- Twelve IFFs were byte-identical to the baseline, covering monochrome,
+  none, ordered and checker patterns, zero strength or clamp, two
+  Sliced paths, fixed and reserved colors, AGA without diffusion and
+  EHB. The 4-plane Strips PNG matched too. Unchanged MSX screen files
+  covered SCREEN 5 none, 6 Bayer, 7 opt-checker and 8 default.
+- Ninja recovered a truncated dependency file and rebuilt the targets.
+  The first link mixed objects from before and after the header change
+  and failed on the changed signature. Rebuilt both Release targets
+  with the final sources. Checked the four objects borrowed for the
+  early MSX2 and export measurements byte for byte against the CMake
+  CLI, then checked the entire executable code section. All matched.
+  The final eight-color fixture emitted the same 32,256 chunky indices
+  as the baseline despite its higher S2. PSNR fell 30.94 to 30.15 dB.
+- All 66 focused CTests passed. They include four new regressions,
+  16 ILBM replay cases covering plain and Sliced HAM6/8, DPF, EHB
+  and indexed depths, three default Strips replays (HAM6, EHB and
+  DPF), GBA export and the MSX VRAM contract. The latter tests
+  opt-checker. The three space3 replays above cover the changed
+  diffusion path separately. Native CLI/API pixels also matched
+  in seven custom cases at strength 0.67 and clamp 0.055 including
+  Jarvis, Stucki, Sierra Lite and Atkinson.
+- The final Release CLI and API matched in all 135 survey.py cases
+  on the 224×144 Asterix crop. This smoke coverage includes HAM6/8,
+  Sliced, Strips and non-Amiga families. Only the indexed Amiga
+  and MSX2 cases measured above have new quality results.
+- Recomputed asset digests and checked the comparison snapshots
+  against the committed manifests for dfd8ceef and 83500d3e. The
+  sandbox blocked loopback and the access request failed, so live
+  URLs could not be verified. Check ports 4173 and 4174 after the
+  wrapper builds both WASM variants, checks the production release
+  and switches the previews. No generated files in this handoff.
+
+### Makena shootout and cost
+
+The [four affected rows](shootout.csv) use the cached 320×213
+tools/shootout target. Checked the source SHA-1 stamp and byte
+identity of target.png with the previous AGA run. Used the same
+PNG arguments and timer, skipped IFF, and ran psnr.py with its
+external SSIMULACRA2 on those previews only. Verified the ordering
+of all 35 README rows, both comparisons and agreement with the
+13 CSV entries. Kept all 22 external measurements and the nine
+unaffected png2amiga rows.
+
+| Makena | S2 before → after | PSNR dB before → after | Elapsed s before → after |
+| --- | ---: | ---: | ---: |
+| Lores 32 | 57.53 → 58.67 | 23.33 → 23.18 | 1.40 → 2.33 |
+| Lores 32 Best | 60.08 → 60.08 | 22.61 → 22.61 | 65.28 → 65.74 |
+| AGA 256 | 86.75 → 87.32 | 29.19 → 29.19 | 6.06 → 17.66 |
+| AGA 256 Best | 86.87 → 87.54 | 29.11 → 29.10 | 16.08 → 38.85 |
+
+These are times from different sessions. The sweep may run up to
+six detail checks per used unlocked register, with a full S2 score
+for each passing change. AGA Best repeats the search on competing
+palettes. Keep the measured gains and investigate exact incremental
+scoring. The previous SIMD bundle occupied 3,625,713 bytes of a
+3.6 MiB allowance, leaving about 146 KiB. The existing allowance should suffice.
+
+### Next step
+
+- The 32-color Best tie suggests another test. Inspection of api.cpp
+  shows that the ordinary candidate gets the fit but the competing
+  population winner and the separate jitter sweep can win without
+  it. Try fitting just the winning OCS Best pattern after selection.
+  Exclude reserved and transparent pixels and do it before pinning
+  or update all remappings. Test against the unchanged Best winner.
+- To reduce AGA scoring time without approximating the decision, cache
+  which horizontal and vertical pairs and 8×8 blocks use each register.
+  A pair using the edited register twice has an invariant difference.
+  A block's signed error changes by the count of that index times its
+  luma change. Then investigate sharing unchanged S2 filter regions.
+- Try a second phase of red ramp diffusion with one endpoint pinned
+  to the source and alternate mixtures on the preceding step. A
+  palette-only correction cannot split the 1,799 decoded pixels
+  sharing the (238,17,0) register in this crop. Compare 32-color
+  ramps, Hires digit contrast and dark repeated regions separately.
+- On SCREEN 7 separate dark and midtone gradient checks for thin
+  strokes. Test changing the RGB333 channel order and a coupled
+  green/blue move to reduce the shadow tint on SCREEN 5. Contrast
+  this with SCREEN 8's uneven blue spacing. For the latter try
+  scaling blue feedback by the distance between the reachable
+  levels. Keep the fixed 256-code replay ramp.

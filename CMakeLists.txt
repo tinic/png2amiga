@@ -3050,6 +3050,23 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/fantasy.png --out out.iff --score-min 37.0
             -- --mode hires --depth 4)
+    add_test(NAME indexed-channel-detail
+        COMMAND ${PNG2AMIGA_PYTHON} -B
+            ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_channels.py
+            $<TARGET_FILE:png2amiga>)
+    add_test(NAME "output-score-regular-hires-channels"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/asterix.png --out out.iff --score-min 49.35
+            -- --mode hires --depth 4)
+    # RGB333 with 16 and four programmable colors. Previously 19.03 and -53.51.
+    add_test(NAME "output-score-msx2-screen5"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/space3.png --out out.sc5 --score-min 27
+            -- --mode msx2-screen5)
+    add_test(NAME "output-score-msx2-screen6"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/space3.png --out out.sc6 --score-min -49
+            -- --mode msx2-screen6)
     add_test(NAME "output-score-cpc-mode1-inks"
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/fantasy.png --out out.png --score-min -53.5
