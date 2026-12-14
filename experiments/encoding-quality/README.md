@@ -618,3 +618,179 @@ against the previous README. These results describe a single image.
 - Share the prepared source and reference across the two spatial fits.
   Vectorize weighted nearest-color lookup for large palettes and check
   ties against the scalar picker before adopting it.
+
+## 2026-12-13 · Directional feedback and competing palette fits
+
+Baseline d5f528bc (encoder 96becfad). Code inspection found that the
+lightness search fits just the highest-scoring initial decision rule.
+The existing edge attenuation trial uses RGB distance and a different
+picker. Test attenuation per kernel tap using the source luma change
+along that tap. Compare matching the residual on the already decoded
+side of a step and fitting a second pixel pattern from the same starting
+palette. Check the two-color midpoint separately.
+
+For continuity, the full-frame HAM6 Strips follow-up recorded above
+compared abe87528 to 360bb4af at width 320 with Atkinson and the default
+swap budget. The web examples gained from 79.25 to 79.67 on fantasy.jpg
+and 66.99 to 67.22 on photo.jpg. These are reused results.
+
+### Development trials
+
+- Screened ten full examples each in Hires 16, Lores 8 and 32, EHB
+  and Lores AGA 64, 128 and 256. In 17 of 70 runs the second distinct
+  index pattern, refitted independently, beat both the original search
+  and the refitted winner. The largest initial gap among those wins
+  was 0.386 S2. Use a 0.5 window (61 eligible in this screen). Always
+  fit the original winner first so the additional trials cannot displace
+  it before fitting. Keep the existing lock mask, grid and EHB pairs.
+- For each tap, multiply its weight by `1 / (1 + k × ΔY²)` using
+  normalized sRGB luma. A change of 32 byte levels roughly halves the
+  tap at k = 64, and 11 levels at k = 512. Flat taps are unchanged.
+  Test those two settings with different decision gains. Fit the
+  strongest directional pattern separately. The original kernel, user
+  strength and receiving clamp still apply.
+- Also tried moving the decision toward the luma error of already
+  decoded neighbors across a step. Full correction never beat baseline
+  before refitting in the 70 cases. Reject it. Adding horizontal and
+  vertical difference terms to the spatial least-squares system helped
+  13 of 35 color crops when taking the best of five weights, averaging
+  +0.048 S2 across all 35. Even the best ramps result (66.52) retained
+  4.27 edge error. Leave this out for now. Try fitting residuals on
+  flat pixels immediately beside edges instead.
+- With fixed black and white, combine a forward initial row with luma
+  attenuation and a midpoint picker. Across ten examples in Lores and
+  Hires Floyd–Steinberg and Lores Atkinson, the best of 36 variants
+  averaged +0.575 S2 including ties. A separate 18-variant screen
+  restoring the outgoing weight sum up to a factor of three averaged
+  +0.239. Keep the simpler unnormalized taps. Both are exploratory
+  maxima over different grids, before the edge guard.
+- Measure strong-edge error only for new S2 winners. Reject an increase
+  above 0.05 byte levels relative to the previous search, using one
+  fixed limit for all challengers. On EHB fantasy this forgoes +0.15 S2
+  to avoid 5.98 → 6.32 edge error. On AGA 256 chuck29 it forgoes +0.03
+  to avoid 1.62 → 1.75. These are center crops, not the full images.
+
+### Native detail
+
+[49 paired crops](directional-detail.csv) cover asterix, chuck29,
+fantasy, grungy, space3, ramps and shooter at 224×144, centered and
+unscaled, default Floyd–Steinberg. Compare both decoded previews with
+the same lossless input using details.py. Reused the previous 35 color
+previews after checking the source pixels and edge measurements. The
+other 14 baselines use the saved Release binary. Native RGB review
+copies are under `build/encoding-quality/d5f528bc-indexed` locally.
+The CSV also records average absolute RGB byte error and the absolute
+error of mean luma in disjoint 8×8 blocks.
+
+| Group | S2 wins / ties | Mean ΔS2 | Δ edge MAE | Δ loss | Δ excess | Δ dark MAE | Δ block MAE | Δ RGB MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16–256 colors including EHB | 10 / 25 | +0.164 | −0.357 | −0.188 | −0.169 | −0.083 | +0.018 | +0.060 |
+| Lores and Hires monochrome | 6 / 8 | +0.501 | −8.154 | −3.742 | −4.412 | 0 | +0.957 | −0.451 |
+
+Edge MAE fell on 15 and tied on 34. The largest color improvements
+were in Hires, including space3 (18.15 to 12.65) and asterix (16.67
+to 13.69). Dark MAE excludes crops with no adjacent pair below 32.
+In 32-color space3 it rose from 5.28 to 5.60 despite a 2.19 S2 gain.
+On monochrome Lores chuck29, block brightness error rose from 6.29
+to 10.16 while strong-edge error fell from 158.65 to 131.71.
+
+The 32-color ramps crop rose from 66.51 to 66.53 S2 but retained
+4.27 excess contrast. The source red-to-black step uses (238,17,0)
+in place of (255,0,0). Forcing pure red scored 64.98 in the directional
+trial, and removing just the green scored 66.497, below 66.508 before
+this change. Reject the isolated register edit. Test a paired change
+to that endpoint and the adjacent darker red instead.
+
+The portable comparison now accepts depth and chipset and reports the
+two extra errors. For example, from the project root run
+`python3 experiments/encoding-quality/details.py OLD NEW --layout plain --modes lores --chipset aga --depth 8 --inputs examples/chuck29.png --save build/review`.
+Seven analytical tests passed. Recomputed all CSV detail metrics from
+98 saved native RGB previews. Visual review of Hires asterix still shows
+speckling in the red fill despite the better average edge score. The
+upper-right dot pattern on shooter remains visible in both Hires crops.
+
+A separate 224×144 diagnostic used repeated 3×5 digits, single-pixel
+rules and a checker texture with a dark lower third. All four native
+outputs were byte-identical to baseline (Hires 16, Lores 32, AGA 64
+and Lores monochrome). This gives no evidence of better lettering.
+Keep it as a local review case with the other crops.
+
+### Scope and ideas from inspection
+
+Both regular API search and the CLI call the same indexed refiner.
+The added trials run on black and white or 8–256 colors with positive
+strength and clamp for Floyd–Steinberg, Atkinson, Sierra Lite, Stucki
+or Jarvis. Four colors keep the previous transport search. No changes
+to mode dispatch, ordered patterns, palette formats, HAM6/8, Sliced
+or Strips. The latter two have their own planners. Check tap damping
+there with a fixed palette plan before changing planning costs.
+
+MSX1 and Thomson still decide an 8×1 pair from a blurred target and
+discount pairs shared with a previously decided cell. The diffusion
+path steers the decision with part of the first pixel's residual.
+Try suppressing the coherence discount when an actual color boundary
+coincides with the cell boundary. Score joins separately from strokes
+crossing an otherwise flat pair of cells. This is code inspection only.
+
+### Full frames and verification
+
+- [80 held-out comparisons](directional.csv) reuse the candidate column
+  of lightness.csv as the baseline with the same input paths and flags.
+  17 wins, 63 ties and no losses at CLI precision. Mean gain was 0.105
+  S2 and median gain zero. EHB won four of eight (+0.426 mean), including
+  45.17 to 47.50 on 0610. Hires 16 won one (+1.31 on 0651). Lores AGA
+  won three at 64, two at 128 and one at 256 colors. All eight Hires
+  AGA 256 cases tied, bringing the mean gain over 32 AGA cases to 0.042.
+  For 16-color Lores, Sierra Lite won twice and Atkinson always tied.
+- Inventory smoke used the final encoder linked into both Release
+  executables with the original build's other objects. Ran survey.py's
+  135 cases on the asterix crop through check_api_equiv in one Python
+  process. All CLI and API native previews matched, including HAM6/8,
+  Sliced, Strips and the non-Amiga families. This checks parity only.
+- The fresh CMake Release build produced identical indexed objects and
+  matching executable code sections in both binaries. The only changed
+  data section contained the updated build version. All 37 focused CTests
+  passed including Best comparisons, AGA 64–256 scores, explicit locks,
+  pins and reserves, and CLI/API checks including Jarvis and Stucki.
+  The two new Hires score gates cover shooter at one plane (−86.23
+  to −82.46) and maui at four planes (37.30 to 38.53).
+- Export replay within that suite independently decoded eight ILBMs
+  and compared them with native previews. These cover black and white,
+  Lores, Hires, EHB, AGA 64 and 256, plus OCS and AGA Sliced with
+  palette changes. Strips coverage here is inventory smoke only.
+- Verified the existing local comparison snapshots against the committed
+  asset hashes for d5f528bc and ff5f539e. Live checks of loopback ports
+  4173 and 4174 were blocked in the sandbox. The wrapper builds both
+  WASM variants, checks the release and switches the local sites after
+  this pass. Verify the new live manifests when access is available.
+
+### Cost and Makena shootout
+
+Alternating the two Release CLIs on eight unscaled native crops after
+the other runs gave median elapsed time of 682 → 830 ms and median
+process CPU time of 1.177 → 1.306 s. One pair per setting, including
+startup and PNG output. At 256 colors, Lores chuck29 went from 2.45
+to 3.05 s elapsed. Use paired results to assess cost. The machine was
+slower throughout this session than in the last published timings.
+
+[Refreshed six rows](shootout.csv) for plain EHB and Lores 32 and
+256, each with and without Best. Checked the Makena source stamp and
+byte identity of the cached target with the previous comparison.
+Used the tools/shootout PNG commands and timer, skipped duplicate IFF
+encodes and ran psnr.py with external SSIMULACRA2 on those six only.
+Plain AGA 256 improved from 85.14 to 85.81 S2 but lost 1.37 dB PSNR
+(31.03 to 29.66). The other five kept their scores. Checked all 13
+png2amiga rows, the 22 unchanged external rows, descending S2 order
+and the 32/256-color comparisons in the project README.
+
+### Next step
+
+For regular palettes, try jointly moving the two high-red registers
+on ramps and rerun the native digit fixture with antialiased strokes
+at several phases. For one plane, test returning damped error only to
+later pixels on the same side of a step when an 8×8 patch has a
+persistent brightness bias. Check chuck29 and space3 first. For the
+Hires AGA ties, try splitting a register with high signed local error
+variance and merging two similar low-use colors. Keep the edge guard,
+measure color error separately and share the 5×5 source blur across
+the competing fits.

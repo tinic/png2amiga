@@ -266,7 +266,11 @@ treats each base color and its half-brite partner as one register.
 With Floyd–Steinberg, Atkinson, Sierra Lite, Stucki or Jarvis, the encoder
 also tries different ways of carrying brightness and color errors. From
 8 through 256 colors it tests how strongly lightness affects the choice of
-the next color, then refits the palette to the resulting pixel pattern.
+the next color. It refits the palette for the leading pixel pattern and
+for a close runner-up. At these depths and in black and white it also
+tries sending less error across sharp brightness changes. It rejects
+these additional candidates if average contrast error on strong edges
+increases by more than 0.05 on a 0–255 brightness scale.
 Locked colors stay fixed. The extra diffusion search skips fixed palettes,
 reserves, transparency, Sliced and Strips. When comparing regular modes
 in the browser, check both switches after selecting an example.
@@ -797,9 +801,11 @@ PSNR measures per-channel sRGB byte error. The metrics can rank the same
 images differently.
 
 The [13 png2amiga measurements](experiments/encoding-quality/shootout.csv)
-were refreshed on December 13, 2026. The other rows retain their earlier
+were measured on December 13, 2026. The other rows retain their earlier
 measurements on this input. Time covers one PNG preview encode for
-png2amiga. Treat cross-run timing differences as approximate.
+png2amiga. The six plain indexed rows (including Best) ran in a slower
+session than the HAM6 and Strips rows. Compare times across sessions
+with caution.
 
 OCS registers have **12-bit precision** (4 bits per channel). AGA and
 the general-purpose tools use **24-bit precision**. The Amiga encoders
@@ -815,8 +821,8 @@ entries between rows and Strips can also change them within a row.
 
 |     | Encoder     | Mode                              | PSNR (dB) | SSIMULACRA2 | Time (s) |
 |:---:|-------------|-----------------------------------|----------:|------------:|---------:|
-| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.51     | **86.35**   |     2.15 |
-| 🟦 | png2amiga   | lores d=8 AGA                     | 31.03     | 85.14       |     0.78 |
+| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.51     | **86.35**   |    13.52 |
+| 🟦 | png2amiga   | lores d=8 AGA                     | 29.66     | 85.81       |     4.12 |
 | 🟦 | pngquant    | libimagequant 256 (`--speed 1`)   | 33.61     | 80.13       |     0.06 |
 | 🟦 | ffmpeg      | 256 (`palettegen`+FS)†            | 31.18     | 78.61       |     0.06 |
 | 🟪 | png2amiga   | HAM6 + sliced + strips            | 32.06     | 76.89       |    48.09 |
@@ -835,11 +841,11 @@ entries between rows and Strips can also change them within a row.
 | 🟦 | ImageMagick | 256 (`-dither FS`)†               | 30.69     | 66.85       |     0.05 |
 | 🟦 | pngnq       | 256 (NeuQuant + FS, `-s 1`)†      | 31.61     | 65.73       |     0.07 |
 | 🟪 | abc         | HAM6 (`-floyd`)                   | 28.31     | 63.24       |     1.96 |
-| 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |     9.85 |
-| 🟩 | png2amiga   | EHB (no copper)                   | 24.21     | 61.86       |     0.41 |
+| 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |    49.62 |
+| 🟩 | png2amiga   | EHB (no copper)                   | 24.21     | 61.86       |     1.95 |
 | 🟪 | abc         | SHAM6 (`-floyd`)                  | 26.66     | 60.59       |     1.22 |
-| 🟧 | png2amiga   | lores d=5 + best                  | 22.61     | 60.08       |    12.19 |
-| 🟧 | png2amiga   | lores d=5                         | 23.33     | 57.53       |     0.32 |
+| 🟧 | png2amiga   | lores d=5 + best                  | 22.61     | 60.08       |    65.28 |
+| 🟧 | png2amiga   | lores d=5                         | 23.33     | 57.53       |     1.40 |
 | 🟧 | pngquant    | libimagequant 32 (`--speed 1`)    | 26.08     | 51.14       |     0.48 |
 | 🟩 | ham_convert | EHB (`dither_fs`)                 | 25.82     | 49.68       |     6.06 |
 | 🟧 | ham_convert | ocs32 (`dither_fs`)               | 24.42     | 37.70       |     6.08 |

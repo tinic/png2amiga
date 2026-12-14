@@ -3020,6 +3020,16 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/fantasy.png --out out.iff --score-min 65.0
             -- --mode ehb)
+    # Directional feedback with the fixed monochrome palette and with
+    # a refitted 16-color palette. Before this search: -86.23 and 37.30.
+    add_test(NAME "output-score-directional-mono"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/shooter.png --out out.iff --score-min -84.0
+            -- --mode hires --depth 1)
+    add_test(NAME "output-score-directional-hires"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg --out out.iff --score-min 37.6
+            -- --mode hires --depth 4)
     # This dark scene benefits from the softened diffusion target.
     add_test(NAME "output-score-ham6-dark"
         COMMAND ${_score_chk}

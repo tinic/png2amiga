@@ -1,0 +1,81 @@
+flags,image,baseline_s2,candidate_s2,gain
+--mode hires --depth 4,test-suite-lores/0069.png,21.35,21.35,0.0
+--mode hires --depth 4,test-suite-lores/0251.png,45.55,45.55,0.0
+--mode hires --depth 4,test-suite-lores/0331.png,25.28,25.28,0.0
+--mode hires --depth 4,test-suite-lores/0376.png,22.94,22.94,0.0
+--mode hires --depth 4,test-suite-lores/0422.png,45.58,45.58,0.0
+--mode hires --depth 4,test-suite-lores/0457.png,19.97,19.97,0.0
+--mode hires --depth 4,test-suite-lores/0543.png,25.49,25.49,0.0
+--mode hires --depth 4,test-suite-lores/0651.png,40.93,42.24,1.31
+--mode lores --chipset aga --depth 6,test-suite-lores/0069.png,67.03,67.12,0.09
+--mode lores --chipset aga --depth 6,test-suite-lores/0251.png,81.63,81.63,0.0
+--mode lores --chipset aga --depth 6,test-suite-lores/0331.png,66.67,66.67,0.0
+--mode lores --chipset aga --depth 6,test-suite-lores/0376.png,70.34,70.34,0.0
+--mode lores --chipset aga --depth 6,test-suite-lores/0422.png,79.91,79.99,0.08
+--mode lores --chipset aga --depth 6,test-suite-lores/0457.png,73.29,73.29,0.0
+--mode lores --chipset aga --depth 6,test-suite-lores/0543.png,67.64,67.75,0.11
+--mode lores --chipset aga --depth 6,test-suite-lores/0651.png,79.07,79.07,0.0
+--mode lores --chipset aga --depth 8,test-suite-lores/0069.png,82.22,82.22,0.0
+--mode lores --chipset aga --depth 8,test-suite-lores/0251.png,90.56,90.56,0.0
+--mode lores --chipset aga --depth 8,test-suite-lores/0331.png,81.42,81.42,0.0
+--mode lores --chipset aga --depth 8,test-suite-lores/0376.png,84.93,84.93,0.0
+--mode lores --chipset aga --depth 8,test-suite-lores/0422.png,89.33,89.33,0.0
+--mode lores --chipset aga --depth 8,test-suite-lores/0457.png,83.65,84.51,0.86
+--mode lores --chipset aga --depth 8,test-suite-lores/0543.png,82.39,82.39,0.0
+--mode lores --chipset aga --depth 8,test-suite-lores/0651.png,88.22,88.22,0.0
+--mode lores --depth 5,test-suite-lores/0069.png,50.33,50.33,0.0
+--mode lores --depth 5,test-suite-lores/0251.png,61.91,61.91,0.0
+--mode lores --depth 5,test-suite-lores/0331.png,49.86,50.13,0.27
+--mode lores --depth 5,test-suite-lores/0376.png,49.89,51.14,1.25
+--mode lores --depth 5,test-suite-lores/0422.png,61.75,61.77,0.02
+--mode lores --depth 5,test-suite-lores/0457.png,52.09,52.09,0.0
+--mode lores --depth 5,test-suite-lores/0543.png,51.91,51.91,0.0
+--mode lores --depth 5,test-suite-lores/0651.png,67.3,67.3,0.0
+--mode lores --depth 3,test-suite-lores/0069.png,4.34,4.34,0.0
+--mode lores --depth 3,test-suite-lores/0251.png,30.91,30.91,0.0
+--mode lores --depth 3,test-suite-lores/0331.png,-9.0,-9.0,0.0
+--mode lores --depth 3,test-suite-lores/0376.png,5.09,5.09,0.0
+--mode lores --depth 3,test-suite-lores/0422.png,20.56,20.56,0.0
+--mode lores --depth 3,test-suite-lores/0457.png,2.68,2.68,0.0
+--mode lores --depth 3,test-suite-lores/0543.png,7.16,7.63,0.47
+--mode lores --depth 3,test-suite-lores/0651.png,32.89,32.89,0.0
+--mode ehb,test-suite-ehb/0048.png,58.08,59.02,0.94
+--mode ehb,test-suite-ehb/0098.png,65.62,65.62,0.0
+--mode ehb,test-suite-ehb/0254.png,60.44,60.56,0.12
+--mode ehb,test-suite-ehb/0285.png,56.56,56.56,0.0
+--mode ehb,test-suite-ehb/0359.png,54.11,54.11,0.0
+--mode ehb,test-suite-ehb/0451.png,57.79,57.79,0.0
+--mode ehb,test-suite-ehb/0530.png,59.07,59.09,0.02
+--mode ehb,test-suite-ehb/0610.png,45.17,47.5,2.33
+--mode lores --chipset aga --depth 7,test-suite-lores/0069.png,75.61,75.68,0.07
+--mode lores --chipset aga --depth 7,test-suite-lores/0251.png,87.14,87.26,0.12
+--mode lores --chipset aga --depth 7,test-suite-lores/0331.png,75.36,75.36,0.0
+--mode lores --chipset aga --depth 7,test-suite-lores/0376.png,79.22,79.22,0.0
+--mode lores --chipset aga --depth 7,test-suite-lores/0422.png,85.99,85.99,0.0
+--mode lores --chipset aga --depth 7,test-suite-lores/0457.png,80.88,80.88,0.0
+--mode lores --chipset aga --depth 7,test-suite-lores/0543.png,76.38,76.38,0.0
+--mode lores --chipset aga --depth 7,test-suite-lores/0651.png,84.34,84.34,0.0
+--mode hires --chipset aga --depth 8 --height 128,test-suite-lores/0069.png,85.04,85.04,0.0
+--mode hires --chipset aga --depth 8 --height 128,test-suite-lores/0251.png,91.07,91.07,0.0
+--mode hires --chipset aga --depth 8 --height 128,test-suite-lores/0331.png,85.8,85.8,0.0
+--mode hires --chipset aga --depth 8 --height 128,test-suite-lores/0376.png,84.79,84.79,0.0
+--mode hires --chipset aga --depth 8 --height 128,test-suite-lores/0422.png,90.49,90.49,0.0
+--mode hires --chipset aga --depth 8 --height 128,test-suite-lores/0457.png,88.5,88.5,0.0
+--mode hires --chipset aga --depth 8 --height 128,test-suite-lores/0543.png,85.55,85.55,0.0
+--mode hires --chipset aga --depth 8 --height 128,test-suite-lores/0651.png,88.16,88.16,0.0
+--mode lores --depth 4 --dither atkinson,test-suite-lores/0069.png,26.49,26.49,0.0
+--mode lores --depth 4 --dither atkinson,test-suite-lores/0251.png,50.36,50.36,0.0
+--mode lores --depth 4 --dither atkinson,test-suite-lores/0331.png,27.98,27.98,0.0
+--mode lores --depth 4 --dither atkinson,test-suite-lores/0376.png,31.0,31.0,0.0
+--mode lores --depth 4 --dither atkinson,test-suite-lores/0422.png,47.9,47.9,0.0
+--mode lores --depth 4 --dither atkinson,test-suite-lores/0457.png,25.65,25.65,0.0
+--mode lores --depth 4 --dither atkinson,test-suite-lores/0543.png,29.04,29.04,0.0
+--mode lores --depth 4 --dither atkinson,test-suite-lores/0651.png,46.04,46.04,0.0
+--mode lores --depth 4 --dither sierra-lite,test-suite-lores/0069.png,28.45,28.45,0.0
+--mode lores --depth 4 --dither sierra-lite,test-suite-lores/0251.png,51.17,51.17,0.0
+--mode lores --depth 4 --dither sierra-lite,test-suite-lores/0331.png,30.73,30.73,0.0
+--mode lores --depth 4 --dither sierra-lite,test-suite-lores/0376.png,30.61,30.68,0.07
+--mode lores --depth 4 --dither sierra-lite,test-suite-lores/0422.png,48.82,48.82,0.0
+--mode lores --depth 4 --dither sierra-lite,test-suite-lores/0457.png,26.85,26.85,0.0
+--mode lores --depth 4 --dither sierra-lite,test-suite-lores/0543.png,32.99,32.99,0.0
+--mode lores --depth 4 --dither sierra-lite,test-suite-lores/0651.png,45.76,46.06,0.3

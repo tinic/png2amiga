@@ -37,6 +37,25 @@ class DetailTests(unittest.TestCase):
         self.assertEqual(m["dark_mae"], 1)
         self.assertEqual(m["gradient_mae"], 4)
         self.assertIsNone(m["edge_mae"])
+        self.assertIsNone(m["block_mae"])
+
+    def test_block_brightness_and_incomplete_border(self):
+        ref = gray([[100] * 17] * 9)
+        out = ref.copy()
+        # Equal and opposite error within one block cancels. The second
+        # block is 16 levels brighter. Ignore the incomplete row and column.
+        out[:8, :4] = 0
+        out[:8, 4:8] = 200
+        out[:8, 8:16] = 116
+        out[8] = out[:, 16] = 255
+        self.assertEqual(metrics(ref, out)["block_mae"], 8)
+
+    def test_rgb_error_is_per_channel_and_signed_before_subtraction(self):
+        ref = gray([[0, 255]])
+        out = ref.copy()
+        out[0, 0, 0] = 255
+        out[0, 1, 2] = 0
+        self.assertEqual(metrics(ref, out)["rgb_mae"], 85)
 
     def test_noninteger_aspect(self):
         ref = gray([[0, 1], [2, 3], [4, 5]])

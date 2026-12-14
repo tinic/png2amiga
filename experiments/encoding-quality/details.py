@@ -49,10 +49,16 @@ def metrics(source, decoded):
     def mean(values):
         return round(float(values.mean()) / scale, 5) if values.size else None
 
+    def blocks(a):
+        # Compare means of complete, disjoint 8x8 blocks only.
+        h, w = (n // 8 for n in a.shape)
+        return a[:8 * h, :8 * w].reshape(h, 8, w, 8).mean(axis=(1, 3))
+
     return dict(edges=int(edge.sum()), edge_mae=mean(abs(directed)),
                 loss=mean(np.maximum(-directed, 0)), excess=mean(np.maximum(directed, 0)),
                 gradient_mae=mean(abs(delta)), dark_pairs=int(dark.sum()),
-                dark_mae=mean(abs(delta[dark])))
+                dark_mae=mean(abs(delta[dark])), block_mae=mean(abs(blocks(ref) - blocks(out))),
+                rgb_mae=round(float(np.abs(source.astype(float) - decoded).mean()), 5))
 
 
 def main():
@@ -64,6 +70,8 @@ def main():
     parser.add_argument("--modes", nargs="+", default=["ham6", "ham8", "lores", "ehb"])
     parser.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"), default=(224, 144))
     parser.add_argument("--layout", choices=("plain", "sliced", "strips"), default="sliced")
+    parser.add_argument("--depth", type=int, choices=range(1, 9))
+    parser.add_argument("--chipset", choices=("ocs", "aga"))
     parser.add_argument("--dither")
     parser.add_argument("--save", type=Path, help="Keep source, baseline and candidate PNGs")
     args = parser.parse_args()
@@ -93,14 +101,24 @@ def main():
                     flags.append("--" + args.layout)
                 if args.dither:
                     flags.extend(["--dither", args.dither])
+                if args.depth:
+                    flags.extend(["--depth", str(args.depth)])
+                if args.chipset:
+                    flags.extend(["--chipset", args.chipset])
+                label = mode
+                if args.chipset:
+                    label += "-" + args.chipset
+                if args.depth:
+                    label += f"-d{args.depth}"
                 for key in ("baseline", "candidate"):
                     out = Path(tmp) / f"{key}.png"
                     result = encode(getattr(args, key).resolve(), input_png, out, flags)
                     with Image.open(out) as preview:
                         decoded = native(np.array(preview.convert("RGB")), h, w)
                     if args.save:
-                        Image.fromarray(decoded).save(args.save / f"{path.name}-{mode}-{key}.png")
+                        Image.fromarray(decoded).save(args.save / f"{path.name}-{label}-{key}.png")
                     row = dict(image=path.name, mode=mode, layout=args.layout, dither=args.dither,
+                               chipset=args.chipset, depth=args.depth,
                                width=w, height=h, build=key, s2=result["s2"],
                                **metrics(np.array(source), decoded))
                     if writer is None:

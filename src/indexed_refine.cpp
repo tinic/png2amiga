@@ -117,11 +117,11 @@ bool exchange(std::vector<Sample>& points,
     return true;
 }
 
-// The decision controls change which register wins, independently of
-// the amount of residual sent to neighboring pixels.
+// Optional directional attenuation is separate from the decision gains.
 struct Decision {
     float lightness = 1;
     float feedback = 1;
+    float luma_edge = 0;
 };
 
 // Give the luma and chroma components of the sRGB residual separate
@@ -179,7 +179,7 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
                     }
                 }
             } else {
-                which = luma_of(target) >= 0.5f ? 1 : 0;
+                which = luma_of(decision) >= 0.5f ? 1 : 0;
             }
             r.indices[i] = static_cast<std::uint8_t>(which);
             r.total_error += fma_dist_sq(lab, labs[which]);
@@ -193,12 +193,47 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
                 auto j = ny * w + nx;
                 auto diff = src[i] - src[j];
                 float gain = weight / (1 + edge * fma_dist_sq(diff.r, diff.g, diff.b));
+                // The luma change along this tap is small on the same
+                // side of a contour, even when the normal gradient is high.
+                if (pick.luma_edge > 0) {
+                    const float change = luma_of(diff);
+                    gain /= 1 + pick.luma_edge * change * change;
+                }
                 auto& next = errors[j % errors.size()];
                 next = next + delta * gain;
             }
         }
     }
     return r;
+}
+
+// Mean absolute error of horizontal and vertical luma differences on
+// strong source edges. Match details.py's byte rounding and threshold.
+float edge_error(const dither::PrecomputedImage& image,
+                 const std::vector<Color3f>& palette,
+                 const dither::DitherResult& frame) {
+    auto luma = [](Color3f s) {
+        auto byte = [](float v) { return static_cast<int>(v * 255 + 0.5f); };
+        return 2126 * byte(s.r) + 7152 * byte(s.g) + 722 * byte(s.b);
+    };
+    std::array<int, 256> levels;
+    for (std::size_t k = 0; k < palette.size(); ++k)
+        levels[k] = luma(linear_to_srgb(palette[k]));
+    std::int64_t sum = 0;
+    std::size_t count = 0;
+    const auto w = image.width;
+    for (std::size_t i = 0; i < frame.indices.size(); ++i) {
+        const int src = luma(image.image_s[i]);
+        auto compare = [&](std::size_t j) {
+            const int step = src - luma(image.image_s[j]);
+            if (std::abs(step) < 20 * 10000) return;
+            sum += std::abs(levels[frame.indices[i]] - levels[frame.indices[j]] - step);
+            ++count;
+        };
+        if (i % w) compare(i - 1);
+        if (i >= w) compare(i - w);
+    }
+    return count ? static_cast<float>(sum) / (10000 * static_cast<float>(count)) : 0;
 }
 }  // namespace
 
@@ -227,17 +262,24 @@ void refine_regular(const Image& source,
     ref.prepare(source.pixels(), source.width(), source.height());
     float best = score_indexed(ref, colors, output.indices);
     if (!(best < 100)) return;
-    auto test = [&](const std::vector<Color3f>& pal, dither::DitherResult r) {
+    dither::PrecomputedImage precomputed;
+    if (!no_diffusion) precomputed.build(source);
+    float edge_limit = -1;
+    auto test = [&](const std::vector<Color3f>& pal, dither::DitherResult r, bool guard = false) {
         auto score = score_indexed(ref, pal, r.indices);
         if (score > best + 0.001f) {
+            // Anchor the new trials to the previous search result. Compute
+            // the limit only on an S2 win and never relax it between trials.
+            if (guard) {
+                if (edge_limit < 0) edge_limit = edge_error(precomputed, colors, output) + 0.05f;
+                if (edge_error(precomputed, pal, r) > edge_limit) return;
+            }
             best = score;
             if (&colors != &pal) colors = pal;
             output = std::move(r);
         }
     };
 
-    dither::PrecomputedImage precomputed;
-    if (!no_diffusion) precomputed.build(source);
     if (colors.size() == 2) {
         // Fixed black and white. Color error cannot be represented at any
         // future pixel. Try carrying only luma with either the usual OKLab
@@ -246,6 +288,18 @@ void refine_regular(const Image& source,
             test(colors, diffuse(precomputed, colors, settings, 0, 0, true, gain));
             test(colors, diffuse(precomputed, colors, settings, 0, 0, true, gain, true));
         }
+        // With only two levels, a residual crossing a step can flip
+        // a whole pixel. Try damping it at the sender in the forward phase.
+        auto midpoint = [&](float gain, float feedback, float edge) {
+            auto r = diffuse(
+                precomputed, colors, settings, 0, 0, false, gain, true, {1, feedback, edge});
+            test(colors, std::move(r), true);
+        };
+        midpoint(0.85f, 1, 64);
+        midpoint(1, 1, 64);
+        midpoint(0.85f, 1, 512);
+        midpoint(0.85f, 0.5f, 64);
+        midpoint(0.85f, 1.5f, 64);
         return;
     }
 
@@ -255,12 +309,13 @@ void refine_regular(const Image& source,
         // changing the picker also changes the best palette for it.
         struct Trial {
             Decision pick;
-            bool reverse;
+            bool reverse = false;
+            float score = -std::numeric_limits<float>::infinity();
+            dither::DitherResult frame;
         };
-        Trial winner{};
-        dither::DitherResult frame;
-        float top = -std::numeric_limits<float>::infinity();
-        auto encode = [&](const std::vector<Color3f>& palette, Trial t) {
+        Trial winner, runner, directional;
+        const auto initial = colors;
+        auto encode = [&](const std::vector<Color3f>& palette, const Trial& t) {
             return diffuse(precomputed,
                            palette,
                            settings,
@@ -271,14 +326,19 @@ void refine_regular(const Image& source,
                            false,
                            t.pick);
         };
-        auto attempt = [&](float lightness, float feedback, bool reverse = false) {
-            Trial t{{lightness, feedback}, reverse};
-            auto r = encode(colors, t);
-            float value = score_indexed(ref, colors, r.indices);
-            if (value > top) {
-                top = value;
-                winner = t;
-                frame = std::move(r);
+        auto attempt = [&](float lightness, float feedback, bool reverse = false, float edge = 0) {
+            Trial t;
+            t.pick = {lightness, feedback, edge};
+            t.reverse = reverse;
+            t.frame = encode(initial, t);
+            t.score = score_indexed(ref, initial, t.frame.indices);
+            if (edge > 0) {
+                if (t.score > directional.score) directional = std::move(t);
+            } else if (t.score > winner.score) {
+                runner = std::move(winner);
+                winner = std::move(t);
+            } else if (t.score > runner.score && t.frame.indices != winner.frame.indices) {
+                runner = std::move(t);
             }
         };
         attempt(3, 1);
@@ -294,21 +354,33 @@ void refine_regular(const Image& source,
             attempt(1, 1.1f);
             attempt(3, 1.1f, true);
         }
-        if (frame.indices.empty()) return;
-        // Fit all unlocked colors to this trial's spatial mixture, then
-        // compare the re-encoded frame to the incumbent. joint_refit
-        // retains its input on ties and regenerates EHB pairs.
-        auto fitted = colors;
-        joint_refit(
-            source,
-            fitted,
-            frame,
-            locked,
-            grid,
-            ehb,
-            [&](const std::vector<Color3f>& p) { return encode(p, winner); },
-            /*concurrent=*/true);
-        test(fitted, std::move(frame));
+        // Half the error crosses a luma step of roughly 32 or 11
+        // byte levels, respectively. Keep along-edge taps at full gain.
+        attempt(3, 1, false, 64);
+        attempt(3, 1.3f, false, 64);
+        attempt(3, 0.8f, false, 512);
+        attempt(3, 1.3f, false, 512);
+
+        // Keep the original winner eligible. Fit every challenger
+        // from the same palette that produced its index pattern.
+        auto fit = [&](Trial& t, bool guard) {
+            if (t.frame.indices.empty()) return;
+            auto fitted = initial;
+            joint_refit(
+                source,
+                fitted,
+                t.frame,
+                locked,
+                grid,
+                ehb,
+                [&](const std::vector<Color3f>& p) { return encode(p, t); },
+                /*concurrent=*/true);
+            test(fitted, std::move(t.frame), guard);
+        };
+        fit(winner, false);
+        // The second pattern can overtake the first after grid snapping.
+        if (winner.score - runner.score <= 0.5f) fit(runner, true);
+        fit(directional, true);
     };
     if (large) {
         // The residual-bin exchange below is for at most 32 registers.
