@@ -117,12 +117,103 @@ bool exchange(std::vector<Sample>& points,
     return true;
 }
 
+// Split the register with the largest accumulated luma error into two
+// sRGB centroids. Pay for it by merging the least costly unlocked pair.
+// Use the actual dithered assignments, including any unused registers.
+bool split_register(const dither::PrecomputedImage& image,
+                    const dither::DitherResult& frame,
+                    std::vector<Color3f>& pal,
+                    const std::vector<bool>& locked,
+                    const Grid& grid) {
+    struct Side {
+        Color3f sum{};
+        float weight{};
+    };
+    struct Cluster {
+        Color3f rgb;
+        OKLab lab;
+        Side darker{}, lighter{};
+        float loss{};
+        float count() const { return darker.weight + lighter.weight; }
+    };
+    std::vector<Cluster> clusters(pal.size());
+    for (std::size_t k = 0; k < pal.size(); ++k) {
+        clusters[k].rgb = linear_to_srgb(pal[k]);
+        clusters[k].lab = linear_to_oklab(pal[k]);
+    }
+    for (std::size_t i = 0; i < frame.indices.size(); ++i) {
+        auto& c = clusters[frame.indices[i]];
+        const auto px = image.image_s[i];
+        const float delta = luma_of(px - c.rgb);
+        c.loss += delta * delta;
+        auto& side = delta < 0 ? c.darker : c.lighter;
+        side.weight += 1;
+        side.sum += px;
+    }
+    auto fixed = [&](std::size_t k) { return k < locked.size() && locked[k]; };
+    std::size_t split = pal.size();
+    float largest = 0;
+    for (std::size_t k = 0; k < pal.size(); ++k) {
+        const auto& c = clusters[k];
+        if (!fixed(k) && c.darker.weight > 0 && c.lighter.weight > 0 && c.loss > largest) {
+            largest = c.loss;
+            split = k;
+        }
+    }
+    if (split == pal.size()) return false;
+
+    // Ward's merge cost in lightness-weighted OKLab. Empty slots are
+    // free and can be reused without changing a third register.
+    float cheapest = std::numeric_limits<float>::infinity();
+    std::size_t a = pal.size(), b = pal.size();
+    for (std::size_t k = 0; k < pal.size(); ++k) {
+        if (k == split || fixed(k)) continue;
+        const auto& x = clusters[k];
+        if (x.count() == 0) {
+            a = b = k;
+            break;
+        }
+        for (std::size_t j = 0; j < k; ++j) {
+            if (j == split || fixed(j)) continue;
+            const auto& y = clusters[j];
+            const float dl = x.lab.L - y.lab.L;
+            const float cost = x.count() * y.count() / (x.count() + y.count()) *
+                               (fma_dist_sq(x.lab, y.lab) + 2 * dl * dl);
+            if (cost < cheapest) {
+                cheapest = cost;
+                a = k;
+                b = j;
+            }
+        }
+    }
+    if (a == pal.size()) return false;
+    if (a != b) {
+        const float u = clusters[a].count(), v = clusters[b].count();
+        pal[a] = grid.snap((pal[a] * u + pal[b] * v) * (1 / (u + v)));
+    }
+    auto centroid = [&](const Side& side) {
+        return grid.snap(color_space::srgb_to_linear(side.sum * (1 / side.weight)));
+    };
+    pal[b] = centroid(clusters[split].darker);
+    pal[split] = centroid(clusters[split].lighter);
+    return true;
+}
+
 // Optional directional attenuation is separate from the decision gains.
 struct Decision {
     float lightness = 1;
     float feedback = 1;
     float luma_edge = 0;
+    float lightness_feedback = 0;  // zero uses the common feedback above
+    bool opsin = false;
 };
+
+// Approximate XYB brightness with one cube root of the mean L/M
+// response. The constant shadow offset is the one used in ssimulacra2.
+// The final subtraction cancels in the difference between two colors.
+float opsin_lightness(Color3f linear) {
+    return std::cbrt(0.265f * linear.r + 0.657f * linear.g + 0.078f * linear.b + 0.003793f);
+}
 
 // Give the luma and chroma components of the sRGB residual separate
 // gains. Attenuate a kernel tap across a source edge to avoid leaking
@@ -142,6 +233,7 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
     std::array<Color3f, 256> rgb;
     for (std::size_t i = 0; i < colors.size(); ++i) {
         labs[i] = linear_to_oklab(colors[i]);
+        if (pick.opsin) labs[i].L = opsin_lightness(colors[i]);
         rgb[i] = linear_to_srgb(colors[i]);
     }
     dither::DitherResult r;
@@ -167,6 +259,14 @@ dither::DitherResult diffuse(const dither::PrecomputedImage& image,
             auto decision = pick.feedback == 1 ? target
                                                : src[i] + (target - src[i]) * pick.feedback;
             auto lab = color_space::srgb_to_oklab_simd(decision);
+            if (pick.lightness_feedback > 0) {
+                // Follow chroma drift without making a light/dark pair
+                // oscillate as strongly on either side of a fine stroke.
+                auto light = src[i] + (target - src[i]) * pick.lightness_feedback;
+                lab.L = pick.opsin
+                            ? opsin_lightness(color_space::srgb_to_linear_simd(light.clamped()))
+                            : color_space::srgb_to_oklab_simd(light.clamped()).L;
+            }
             std::size_t which = 0;
             if (!use_luma) {
                 float best = 100;
@@ -326,12 +426,16 @@ void refine_regular(const Image& source,
                            false,
                            t.pick);
         };
-        auto attempt = [&](float lightness, float feedback, bool reverse = false, float edge = 0) {
+        auto evaluate = [&](Decision pick, bool reverse) {
             Trial t;
-            t.pick = {lightness, feedback, edge};
+            t.pick = pick;
             t.reverse = reverse;
             t.frame = encode(initial, t);
             t.score = score_indexed(ref, initial, t.frame.indices);
+            return t;
+        };
+        auto attempt = [&](float lightness, float feedback, bool reverse = false, float edge = 0) {
+            auto t = evaluate({lightness, feedback, edge}, reverse);
             if (edge > 0) {
                 if (t.score > directional.score) directional = std::move(t);
             } else if (t.score > winner.score) {
@@ -363,11 +467,13 @@ void refine_regular(const Image& source,
 
         // Keep the original winner eligible. Fit every challenger
         // from the same palette that produced its index pattern.
+        const auto blurred = refit_target(source);
         auto fit = [&](Trial& t, bool guard) {
             if (t.frame.indices.empty()) return;
             auto fitted = initial;
             joint_refit(
-                source,
+                ref,
+                blurred,
                 fitted,
                 t.frame,
                 locked,
@@ -381,6 +487,28 @@ void refine_regular(const Image& source,
         // The second pattern can overtake the first after grid snapping.
         if (winner.score - runner.score <= 0.5f) fit(runner, true);
         fit(directional, true);
+        if (!large) return;
+
+        // Protect the previous result even if it improved on the first
+        // fit's edge error. Never move the ceiling up between searches.
+        if (edge_limit >= 0)
+            edge_limit = std::min(edge_limit, edge_error(precomputed, colors, output) + 0.05f);
+        auto split = colors;
+        if (split_register(precomputed, output, split, locked, grid))
+            test(split, encode(split, winner), true);
+
+        // Keep the original palette for both lightness models. Rank
+        // independently so one cannot crowd out the other before fitting.
+        for (bool opsin : {false, true}) {
+            Trial separate;
+            for (float weight : {3.f, 6.f}) {
+                for (float gain : {0.5f, 0.8f}) {
+                    auto t = evaluate({weight, 1.4f, 0, gain, opsin}, false);
+                    if (t.score > separate.score) separate = std::move(t);
+                }
+            }
+            fit(separate, true);
+        }
     };
     if (large) {
         // The residual-bin exchange below is for at most 32 registers.

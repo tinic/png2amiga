@@ -271,6 +271,15 @@ for a close runner-up. At these depths and in black and white it also
 tries sending less error across sharp brightness changes. It rejects
 these additional candidates if average contrast error on strong edges
 increases by more than 0.05 on a 0–255 brightness scale.
+
+For 64–256 indexed AGA colors, the encoder also tries a palette split.
+It separates lighter and darker pixels that share a register with high
+brightness error. It uses a free slot or merges two similar colors to
+make room. During diffusion it tests carrying more color feedback than
+brightness feedback when choosing the next register. These trials can
+preserve fine lines and dark texture at the cost of slower encoding and
+sometimes greater per-channel color error.
+
 Locked colors stay fixed. The extra diffusion search skips fixed palettes,
 reserves, transparency, Sliced and Strips. When comparing regular modes
 in the browser, check both switches after selecting an example.
@@ -800,12 +809,11 @@ dithering. The table is sorted by **SSIMULACRA2** (higher is better).
 PSNR measures per-channel sRGB byte error. The metrics can rank the same
 images differently.
 
-The [13 png2amiga measurements](experiments/encoding-quality/shootout.csv)
-were measured on December 13, 2026. The other rows retain their earlier
+The [13 png2amiga results](experiments/encoding-quality/shootout.csv)
+are from December 13, 2026. The other rows retain their earlier
 measurements on this input. Time covers one PNG preview encode for
-png2amiga. The six plain indexed rows (including Best) ran in a slower
-session than the HAM6 and Strips rows. Compare times across sessions
-with caution.
+png2amiga. The AGA, plain OCS and Copper results came from different
+sessions. Compare times across sessions with caution.
 
 OCS registers have **12-bit precision** (4 bits per channel). AGA and
 the general-purpose tools use **24-bit precision**. The Amiga encoders
@@ -821,8 +829,8 @@ entries between rows and Strips can also change them within a row.
 
 |     | Encoder     | Mode                              | PSNR (dB) | SSIMULACRA2 | Time (s) |
 |:---:|-------------|-----------------------------------|----------:|------------:|---------:|
-| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.51     | **86.35**   |    13.52 |
-| 🟦 | png2amiga   | lores d=8 AGA                     | 29.66     | 85.81       |     4.12 |
+| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.11     | **86.87**   |    16.08 |
+| 🟦 | png2amiga   | lores d=8 AGA                     | 29.19     | 86.75       |     6.06 |
 | 🟦 | pngquant    | libimagequant 256 (`--speed 1`)   | 33.61     | 80.13       |     0.06 |
 | 🟦 | ffmpeg      | 256 (`palettegen`+FS)†            | 31.18     | 78.61       |     0.06 |
 | 🟪 | png2amiga   | HAM6 + sliced + strips            | 32.06     | 76.89       |    48.09 |
@@ -860,7 +868,7 @@ entries between rows and Strips can also change them within a row.
 † These entries use unconstrained palettes. At 32 colors,
 plain png2amiga scores 57.53 SSIMULACRA2 and 23.33 dB PSNR,
 compared with 51.14 and 26.08 dB for pngquant. At 256 colors, png2amiga
-AGA Best scores 86.35 and 29.51 dB,
+AGA Best scores 86.87 and 29.11 dB,
 compared with 80.13 and 33.61 dB for pngquant.
 
 (Tools not included: `pngnq-s9` — sources broken at all known

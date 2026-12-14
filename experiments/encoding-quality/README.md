@@ -794,3 +794,226 @@ Hires AGA ties, try splitting a register with high signed local error
 variance and merging two similar low-use colors. Keep the edge guard,
 measure color error separately and share the 5×5 source blur across
 the competing fits.
+
+## 2026-12-13 · High-color AGA and separate lightness feedback
+
+Start from 43114991 (encoder 00e295b5). The last pass tied on all
+eight Hires 256-color frames. Test two changes on plain AGA with the
+same prepared pixels, hardware grid and requested diffusion kernel.
+
+- Split a frequently misrepresented register across the sign of its
+  sRGB luma residual. Free a slot by merging the pair with the lowest
+  population-weighted OKLab cost, weighting squared lightness by three.
+  Test disjoint changes after 1, 4 and 16 such splits, redithering
+  with the leading decision rule from before the spatial fits.
+- Vary feedback on lightness independently of chroma for register
+  selection. Compare OKLab lightness with a cube root of the mean of
+  the two linear opsin responses, including the shadow offset. The
+  latter approximates the brightness channel used by SSIMULACRA2.
+  Check whether the spatial refit changes the outcome.
+
+### Development trials and selection
+
+- Compared 32 full frames across Lores 64, 128 and 256 and Hires 256
+  at height 128. Each group used chuck29, fantasy, maui, asterix,
+  space3, shooter, photo and grungy with Floyd–Steinberg. One split
+  won 17 times before edge checks, four won 12 and sixteen won seven.
+  Mean raw changes were +0.043, −0.087 and −1.514 S2. The 0.05 strong
+  edge limit left 10, six and three wins respectively. Keep one split
+  for now. The 16-way trial lost on every 64-color image. Four splits
+  still helped Lores 256 space3 more than one (+0.43 versus +0.08).
+  Recompute assignments after each successful split before testing
+  more. The disjoint batch could not fix earlier merge mistakes.
+- One split on Lores 64 space3 gave +1.715 S2 with −0.070 strong-edge
+  MAE. The same method on Hires 256 maui gave +0.587 but added 0.231
+  edge error, so reject that frame. In the integrated search, skip
+  locks for both operations, prefer a vacant slot to a merge and require
+  samples on both sides of the split. Round back to AGA RGB888.
+- Compared two brightness models on 12 of these frames (fantasy,
+  space3, chuck29 and maui at Lores 64 and 128 and Hires 256).
+  For each, screen lightness weights 3 and 6, lightness feedback
+  0.5 and 0.8, and chroma feedback 1 and 1.4. Fit the highest S2
+  pattern per model against the original spatial reference. With
+  the edge check and ties included, the OKLab fit gained 0.586 S2
+  on average and the approximate opsin fit gained 0.363. Keeping
+  the better acceptable fit gave +0.661. Every winning OKLab rule
+  used 1.4 chroma feedback before fitting. Keep that value and try
+  four settings per model. The feedback adjustments affect the
+  decision only. The residual still starts at the clamped target.
+- Share the original S2 reference and 5×5 blurred sRGB target across
+  competing fits. Keep the earlier winner, runner-up and directional
+  search intact. The new trials require a further gain above 0.001 S2.
+  Limit edge MAE to 0.05 above the old result or the existing ceiling,
+  whichever is lower. Edge error uses absolute horizontal and vertical
+  luma difference errors where the source step is at least 20 bytes.
+  This limits the average and can still allow individual edges to worsen.
+
+### Scope and opportunities from inspection
+
+Only regular indexed palettes above 32 colors get the new decisions
+and split. The existing positive diffusion, opaque image and automatic
+palette checks still apply. The Best PNN sweep includes the normal
+bin count and passes every bin count through this search. The fit
+helper is shared with smaller palettes and other machines. Mode dispatch
+and HAM6/8, Sliced and Strips planning are unchanged.
+
+Classic CPC Mode 2 reduces 640×200 to 80×50 when ranking all 351
+pairs of firmware inks. The score weights the 3×3 blurred proxy and
+adds 10% pixel error. The best pair alone seeds the full-size spatial
+fit. Try rescoring several pairs at native resolution on lettering
+and vertical lines that vanish in that 8:1 horizontal reduction.
+Compare against Mode 1's 4:1 reduction. For Thomson and MSX1, the
+cell-entry offset moves all eight targets equally. Test using the
+median pending error on the row instead of extrapolating one pixel.
+These observations are from inspection only.
+
+### Native detail
+
+[24 paired crops](aga-detail.csv) use 224×144, no scaling, Lores AGA
+at 64, 128 and 256 colors with default Floyd–Steinberg. Reused 14
+decoded baselines after checking every source pixel and local metric
+against directional-detail.csv. Encoded the other ten with the saved
+Release CLI. Kept the RGB inputs and both sets of output crops under
+`build/encoding-quality/43114991-aga` for local review.
+
+| Colors | S2 wins / ties | Mean ΔS2 | Δ edge MAE | Δ loss | Δ excess | Δ dark MAE | Δ RGB MAE |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 5 / 3 | +0.335 | −0.182 | −0.081 | −0.101 | −0.064 | +0.081 |
+| 128 | 7 / 1 | +0.418 | −0.152 | −0.056 | −0.095 | −0.073 | +0.180 |
+| 256 | 7 / 1 | +0.345 | −0.126 | −0.042 | −0.084 | −0.253 | +0.144 |
+
+Mean gain across the crops was 0.366 S2. Strong-edge error fell on 15,
+tied on five and rose on four. All three grungy crops lost contrast on
+their 146 strong edges. The largest edge MAE increase was 2.636 to
+2.685 on 256-color fantasy, mostly excess contrast. Mean 8×8 brightness
+error increased by 0.009 and RGB MAE rose by 0.135. Dark errors exclude
+grungy, which had no qualifying pairs. chuck29 had just three, so give
+more weight to space3 when inspecting dark texture. At 128 colors
+asterix gained 0.36 S2 but dark error increased by 0.188. At 64 colors
+the asterix red fill still shows speckling. The fine lines crossing
+the helmet on space3 survive in both versions.
+
+[Generate the digit target](detail_fixture.py) with horizontal coverage
+at four quarter-pixel phases, a dark lower third, one-pixel rules and
+repeating checks. The generated PNG matched the experimental input
+byte for byte. The region scores use all adjacent pairs within each
+marked area, including subthreshold changes. Reproduce from the root
+with two Release executables, substituting their paths for OLD and NEW.
+
+```sh
+python3 -B experiments/encoding-quality/detail_fixture.py --save build/digits-aa.png
+python3 -B experiments/encoding-quality/details.py OLD NEW --inputs build/digits-aa.png \
+  --layout plain --modes lores --chipset aga --depth 8 --save build/review
+python3 -B experiments/encoding-quality/detail_fixture.py build/review/digits-aa.png-lores-aga-d8-*.png
+python3 -B experiments/encoding-quality/test_details.py
+```
+
+At 256 colors S2 rose from 92.81 to 93.12. Dark digit error fell from
+0.745 to 0.486, horizontal line error from 0.820 to 0.628, vertical
+line error from 0.793 to 0.192 and checker error from 0.605 to 0.546.
+The 128-color result improved on dark digits but slightly worsened dark
+checks (1.396 to 1.405) and brighter digits (1.135 to 1.136). At 64
+colors the fixture tied. These are contrast measurements. The bottom
+digits still look faint at native size. All nine analytical tests passed.
+
+### Held-out frames
+
+[32 paired comparisons](aga.csv) reuse the matching AGA rows of
+directional.csv, with the same inputs and settings. The new CLI links
+the final indexed object into the previous Release build. The fresh
+CMake build produced byte-identical indexed objects for both native
+executables. The decoded S2 score improved on 29 frames and tied on
+three with no losses at CLI precision. Mean gain was 0.478 S2 and
+median gain 0.375. Every Hires case that tied last time now improved.
+
+| AGA mode | Colors | Wins / 8 | Mean ΔS2 |
+| --- | ---: | ---: | ---: |
+| Lores | 64 | 8 | +0.608 |
+| Lores | 128 | 7 | +0.448 |
+| Lores | 256 | 6 | +0.498 |
+| Hires, height 128 | 256 | 8 | +0.360 |
+
+The largest win was Lores 64 on 0331 (66.67 to 68.28). Lores 128
+on 0251 and Lores 256 on 0457 and 0543 still tied. The local edge
+measurements above are separate encodes and do not describe those
+full frames.
+
+### Verification
+
+- The fresh Release CLI reproduced one score from each held-out
+  configuration, including the 256-color tie on 0457. Compared the
+  fresh CLI against the saved trial RGB for space3 at 64, digits-aa
+  at 128 and chuck29 at 256. Every native pixel matched. Independently
+  rechecked all CSV gains and all local metrics from the saved crops.
+- All 54 selected CTests passed. The two new quality gates cover
+  Lores AGA 64 space3 (74.04 to 75.75) and Hires AGA 256 maui at
+  height 128 (85.25 to 86.57). The other gates include the earlier
+  AGA tests, ordinary OCS modes, monochrome and EHB.
+- Hardware replay in that suite independently decoded ILBM bitplanes,
+  CMAP and applicable palette changes for 16 Amiga cases including
+  all three AGA depths, plain and Sliced HAM6/8, EHB and DPF. Also
+  ran default Strips replay for HAM6, EHB and DPF and packed GBA
+  replay. These compare exported pixels with the encoder preview.
+- Eight 96×56 AGA 64-color IFFs matched the baseline byte for byte
+  on asterix. Tested none, Bayer 4×4, opt-checker, zero strength,
+  zero clamp, a reserved range, a fixed palette and Sliced Atkinson.
+  Checked locks and a pin in the exported CMAP, including slot 63.
+  Native CLI and API also agreed for Atkinson, Sierra Lite, Stucki
+  and Jarvis at strength 0.67 and clamp 0.055.
+- Inventory smoke ran all 135 survey.py cases through check_api_equiv
+  in one Python process on the final CMake binaries, using the asterix
+  crop. Native CLI and API pixels agreed on every path including HAM6/8,
+  Sliced, Strips and the non-Amiga families. This establishes parity
+  only. The quality measurements here are for regular AGA.
+
+### Other diffusion kernels and cost
+
+After the other checks finished, alternated the baseline and fresh
+Release CLI on six unscaled crops. Timed one PNG encode per setting
+including startup. Median elapsed time rose from 1.507 to 1.906 s and
+median process CPU time from 2.436 to 2.888 s. Five improved both S2
+and edge error and one tied. The native crops are with the other
+local review files.
+
+| Image | Colors | Dither | S2 before → after | Edge MAE before → after |
+| --- | ---: | --- | ---: | ---: |
+| chuck29 | 64 | Atkinson | 85.82 → 86.81 | 2.978 → 2.581 |
+| space3 | 64 | Sierra Lite | 75.28 → 76.09 | 6.988 → 6.752 |
+| asterix | 128 | Stucki | 87.61 → 87.83 | 4.536 → 4.290 |
+| shooter | 128 | Jarvis | 89.68 → 89.78 | 3.142 → 3.126 |
+| grungy | 256 | Atkinson | 93.42 → 93.56 | 1.215 → 1.078 |
+| fantasy | 256 | Sierra Lite | 90.34 → 90.34 | 2.679 → 2.679 |
+
+Sierra Lite on space3 increased RGB MAE from 6.75 to 7.47 and
+dark-pair error from 2.769 to 2.795. Atkinson on chuck29 also
+increased RGB MAE from 4.16 to 4.86.
+
+### Makena and local previews
+
+[Two affected rows](shootout.csv) use the cached tools/shootout
+320×213 target. Checked the Makena source stamp and byte identity of
+the target with the preceding run. Used the same PNG commands and
+timer, skipped duplicate IFF output and measured only these previews
+with psnr.py and its external SSIMULACRA2. AGA 256 rose from 85.81 to
+86.75 S2 and Best from 86.35 to 86.87. PSNR fell from 29.66 to 29.19
+and 29.51 to 29.11 dB respectively. The new times were 6.06 and
+16.08 seconds. Verified descending README order, both comparisons
+and all 13 CSV entries. Retained the other 11 png2amiga and 22
+external results.
+
+Checked the previous release's successful web build log and verified
+the current and previous preview trees against the committed manifests
+for 43114991 and d5f528bc. Live loopback access on ports 4173 and 4174
+was blocked and the request for network access failed. The wrapper
+builds and checks both WASM variants and updates the previews after
+this handoff. Verify the live URLs after that switch.
+
+### Next step
+
+Try weighting chroma feedback by local color variation to reduce RGB
+drift in flat areas. Start with Sierra Lite space3 and Atkinson chuck29.
+For grungy, test a separate limit on contrast loss when the image has
+very few strong edges. Try choosing the second split from residuals
+after redithering. Check the Lores 256 ties and the dark checker in
+128-color output. Then test the CPC pair shortlist and the one-plane
+brightness correction proposed in the previous entry.

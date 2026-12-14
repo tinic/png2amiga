@@ -3,6 +3,7 @@ import unittest
 
 import numpy as np
 
+from detail_fixture import fixture, region_errors
 from details import metrics, native
 
 
@@ -11,6 +12,28 @@ def gray(rows):
 
 
 class DetailTests(unittest.TestCase):
+    def test_digit_coverage_and_quarter_pixel_phase(self):
+        rgb = fixture()
+        self.assertEqual(rgb.shape, (144, 224, 3))
+        # Top row of zero, then the space before one. Row 12 shifts
+        # the same 32-level stroke a quarter pixel to the right.
+        self.assertEqual(rgb[0, :4, 1].tolist(), [56, 56, 56, 24])
+        self.assertEqual(rgb[12, :4, 1].tolist(), [81, 81, 81, 57])
+        self.assertEqual(rgb[96, :4, 1].tolist(), [14, 14, 14, 6])
+
+    def test_fixture_regions_exclude_crossings(self):
+        rgb = fixture()
+        self.assertTrue(all(v == 0 for v in region_errors(rgb).values()))
+        # Add four levels on one complete dark horizontal line. There
+        # are two vertical steps per column, plus no horizontal error.
+        rgb[103, :112] += 4
+        result = region_errors(rgb)
+        pairs = 4 * (2 * 112 + 3 * 111)
+        self.assertEqual(result.pop("dark_horizontal"), round(4 * 2 * 112 / pairs, 5))
+        self.assertTrue(all(v == 0 for v in result.values()))
+        with self.assertRaises(ValueError):
+            region_errors(rgb[:-1])
+
     def test_contrast_loss_and_excess(self):
         # Both edge directions, including a falling edge exactly at threshold.
         ref = gray([[0, 40, 20]])

@@ -1,6 +1,6 @@
 mode,psnr_db,ssimulacra2,seconds
-lores d=8 AGA + best,29.51,86.35,13.52
-lores d=8 AGA,29.66,85.81,4.12
+lores d=8 AGA + best,29.11,86.87,16.08
+lores d=8 AGA,29.19,86.75,6.06
 HAM6 + sliced + strips,32.06,76.89,48.09
 HAM6 + sliced + best,30.99,76.13,17.38
 HAM6 + sliced,30.53,75.59,0.28

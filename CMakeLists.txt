@@ -3030,6 +3030,16 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg --out out.iff --score-min 37.6
             -- --mode hires --depth 4)
+    # AGA register splitting and independent lightness feedback.
+    # Before these candidates space3 scored 74.04 and maui scored 85.25.
+    add_test(NAME "output-score-aga-split"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/space3.png --out out.iff --score-min 74.8
+            -- --mode lores --chipset aga --depth 6)
+    add_test(NAME "output-score-aga-feedback"
+        COMMAND ${_score_chk}
+            --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg --out out.iff --score-min 85.8
+            -- --mode hires --chipset aga --depth 8 --height 128)
     # This dark scene benefits from the softened diffusion target.
     add_test(NAME "output-score-ham6-dark"
         COMMAND ${_score_chk}
@@ -3233,7 +3243,7 @@ sys.exit(0 if ok else 1)")
         COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_gba_replay.py
             --cli $<TARGET_FILE:png2amiga> --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png)
 
-    foreach(_case IN ITEMS "mono" "lores" "hires" "ehb" "aga64" "aga256" "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best"
+    foreach(_case IN ITEMS "mono" "lores" "hires" "ehb" "aga64" "aga128" "aga256" "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best"
                            "ham6-sliced" "ham8" "ham8-sliced")
         add_test(NAME "amiga-export-replay-${_case}"
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_amiga_export_replay.py

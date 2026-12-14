@@ -113,14 +113,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', required=True)
     parser.add_argument('--in', dest='source', required=True)
-    parser.add_argument('--case', choices=('aga', 'aga64', 'aga256', 'ocs', 'ehb', 'lores', 'hires', 'mono',
+    parser.add_argument('--case', choices=('aga', 'aga64', 'aga128', 'aga256', 'ocs', 'ehb', 'lores', 'hires', 'mono',
                                            'dpf', 'dpf-sliced', 'ham6', 'ham6-best',
                                            'ham6-sliced', 'ham8', 'ham8-sliced'), required=True)
     args = parser.parse_args()
     dpf = args.case.startswith('dpf')
     ham = args.case.startswith('ham')
     flags = ['--mode', 'lores', '--width', '320', '--height', '16']
-    aga_depth = {'aga64': 6, 'aga256': 8}.get(args.case)
+    aga_depth = {'aga64': 6, 'aga128': 7, 'aga256': 8}.get(args.case)
     plain = args.case in ('ehb', 'lores', 'hires', 'mono') or aga_depth is not None
     if plain:
         mode = 'lores' if args.case == 'mono' or aga_depth else args.case

@@ -332,42 +332,18 @@ inline bool cholesky_solve3(std::vector<double>& a, std::vector<double>& b, std:
     }
     return true;
 }
-// Joint refit of every unlocked entry against the blurred dithered result.
-// Works in sRGB, the space where error diffusion keeps local means, with a
-// 5x5 binomial blur. Solves all entries at once (ridge toward the current
-// palette), re-encodes with the caller's exact encoder at steps 0.5 and 1.0,
-// and keeps a step only if S2 improves; up to 4 iterations. EHB: `colors`
-// holds 64 entries, the half-brite twin enters at gain 0.5 (exact in sRGB)
-// and is re-derived from its base. Runs before refine / refine_ehb.
-template<class Encode>
-inline void joint_refit(const Image& source,
-                        std::vector<Color3f>& colors,
-                        dither::DitherResult& output,
-                        const std::vector<bool>& locked,
-                        const Grid& grid,
-                        bool ehb,
-                        Encode encode,
-                        bool concurrent = false) {
+// All candidate patterns for one image share the same 5x5 fit target.
+inline constexpr int kFitRadius = 2;
+inline constexpr std::array<float, 5> kFitTaps{1 / 16.0f, 4 / 16.0f, 6 / 16.0f, 4 / 16.0f, 1 / 16.0f};
+
+inline std::vector<Color3f> refit_target(const Image& source) {
     const auto w = source.width(), h = source.height(), n = w * h;
-    if (output.indices.size() != n || colors.size() < 2 || colors.size() > 256) return;
-    if (ehb && colors.size() != 64) return;
-    const auto kb = ehb ? std::size_t{32} : colors.size();
-    constexpr int kIterations = 4;
-    constexpr int r = 2;
-    constexpr std::array<float, 5> taps{1 / 16.0f, 4 / 16.0f, 6 / 16.0f, 4 / 16.0f, 1 / 16.0f};
+    constexpr int r = kFitRadius;
+    constexpr auto& taps = kFitTaps;
     auto to_s = [](Color3f lin) { return color_space::linear_to_srgb(lin.clamped()).clamped(); };
     std::vector<Color3f> src_s(n);
     for (std::size_t i = 0; i < n; ++i)
         src_s[i] = to_s(source.pixels()[i]);
-    ssimulacra2::PrecomputedSource reference;
-    reference.prepare(source.pixels(), w, h);
-    auto score = [&](const std::vector<Color3f>& pal, const std::vector<std::uint8_t>& idx) {
-        return score_indexed(reference, pal, idx);
-    };
-    float best = score(colors, output.indices);
-    if (!std::isfinite(best)) return;
-    auto is_locked = [&](std::size_t k) { return k < locked.size() && locked[k]; };
-    // The blurred source does not change between iterations.
     std::vector<Color3f> blur_s(n);
     for (std::size_t y = 0; y < h; ++y)
         for (std::size_t x = 0; x < w; ++x) {
@@ -383,6 +359,41 @@ inline void joint_refit(const Image& source,
                 }
             blur_s[y * w + x] = target;
         }
+    return blur_s;
+}
+
+// Joint refit of every unlocked entry against the blurred dithered result.
+// Works in sRGB, the space where error diffusion keeps local means, with a
+// 5x5 binomial blur. Solves all entries at once (ridge toward the current
+// palette), re-encodes with the caller's exact encoder at steps 0.5 and 1.0,
+// and keeps a step only if S2 improves; up to 4 iterations. EHB: `colors`
+// holds 64 entries, the half-brite twin enters at gain 0.5 (exact in sRGB)
+// and is re-derived from its base. Runs before refine / refine_ehb.
+template<class Encode>
+inline void joint_refit(const ssimulacra2::PrecomputedSource& reference,
+                        std::span<const Color3f> blur_s,
+                        std::vector<Color3f>& colors,
+                        dither::DitherResult& output,
+                        const std::vector<bool>& locked,
+                        const Grid& grid,
+                        bool ehb,
+                        Encode encode,
+                        bool concurrent = false) {
+    const auto w = reference.width, h = reference.height, n = w * h;
+    if (blur_s.size() != n) return;
+    if (output.indices.size() != n || colors.size() < 2 || colors.size() > 256) return;
+    if (ehb && colors.size() != 64) return;
+    const auto kb = ehb ? std::size_t{32} : colors.size();
+    constexpr int kIterations = 4;
+    constexpr int r = kFitRadius;
+    constexpr auto& taps = kFitTaps;
+    auto to_s = [](Color3f lin) { return color_space::linear_to_srgb(lin.clamped()).clamped(); };
+    auto score = [&](const std::vector<Color3f>& pal, const std::vector<std::uint8_t>& idx) {
+        return score_indexed(reference, pal, idx);
+    };
+    float best = score(colors, output.indices);
+    if (!std::isfinite(best)) return;
+    auto is_locked = [&](std::size_t k) { return k < locked.size() && locked[k]; };
     for (int it = 0; it < kIterations; ++it) {
         std::vector<double> gram(kb * kb, 0.0), rhs(kb * 3, 0.0);
         std::vector<float> wts(kb, 0.0f);
@@ -497,6 +508,22 @@ inline void joint_refit(const Image& source,
         output = std::move(out_best);
     }
 }
+
+template<class Encode>
+inline void joint_refit(const Image& source,
+                        std::vector<Color3f>& colors,
+                        dither::DitherResult& output,
+                        const std::vector<bool>& locked,
+                        const Grid& grid,
+                        bool ehb,
+                        Encode encode,
+                        bool concurrent = false) {
+    ssimulacra2::PrecomputedSource reference;
+    reference.prepare(source.pixels(), source.width(), source.height());
+    joint_refit(reference, refit_target(source), colors, output, locked, grid, ehb,
+                std::move(encode), concurrent);
+}
+
 // Compare both searches from the original encoding. A two-color step can
 // escape a local optimum; a single-color step can win in sparse palettes.
 // `encode` maps a palette to the caller's exact indexed encoding.
