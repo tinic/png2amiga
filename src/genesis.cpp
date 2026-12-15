@@ -1,7 +1,9 @@
 #include "genesis.hpp"
 #include "color_space.hpp"
 #include "console_color.hpp"
+#include "dither.hpp"
 #include "quantize.hpp"
+#include "ssimulacra2.hpp"
 
 #include <algorithm>
 #include <limits>
@@ -357,6 +359,190 @@ GenesisResult cluster_tiles_into_palettes_sh(const Image& image, float palette_d
         }
     }
     return res;
+}
+
+namespace {
+
+// A difference of luma residuals is the error in a signed source step.
+// Keep a color term and a 2x2 mean term so a flat but wrong tile can't
+// win just by removing the dither pattern.
+struct TileCost {
+    float detail;
+    float tone;
+    float luma;
+};
+
+TileCost tile_error(const Image& source, const Image& output, std::size_t x0, std::size_t y0) {
+    float sum = 0, tone = 0, luma = 0;
+    float dy[kTileSide][kTileSide];
+    for (std::size_t y = 0; y < kTileSide; ++y) {
+        for (std::size_t x = 0; x < kTileSide; ++x) {
+            auto e = color_space::linear_to_srgb(output[x0 + x, y0 + y]) -
+                     color_space::linear_to_srgb(source[x0 + x, y0 + y]);
+            float d = dy[y][x] = 0.2126f * e.r + 0.7152f * e.g + 0.0722f * e.b;
+            sum += e.r * e.r + e.g * e.g + e.b * e.b + d * d;
+            auto square = [](float a) {
+                return a * a;
+            };
+            if (x) sum += square(d - dy[y][x - 1]);
+            if (y) sum += square(d - dy[y - 1][x]);
+            if (x && y) {
+                luma += 0.25f * square(d + dy[y][x - 1] + dy[y - 1][x] + dy[y - 1][x - 1]);
+                auto mean = [&](const Image& frame) {
+                    auto xx = x0 + x, yy = y0 + y;
+                    return color_space::linear_to_srgb((frame[xx, yy] + frame[xx - 1, yy] +
+                                                        frame[xx, yy - 1] + frame[xx - 1, yy - 1]) *
+                                                       0.25f);
+                };
+                auto t = mean(output) - mean(source);
+                tone += square(t.r) + square(t.g) + square(t.b);
+            }
+        }
+    }
+    return {sum, tone, luma};
+}
+
+}  // namespace
+
+void render_tiles(const Image& image,
+                  const dither::Settings& dith,
+                  GenesisResult& res,
+                  bool opaque) {
+    const auto w = image.width(), h = image.height();
+    const auto cols = (w + kTileSide - 1) / kTileSide;
+    const auto cells = res.tile_palette.size();
+    const bool shadow = !res.tile_shadow.empty();
+    const auto states = shadow ? 2 * kPaletteCount : kPaletteCount;
+    std::array<std::vector<Color3f>, 2 * kPaletteCount> lines;
+    std::array<std::array<OKLab, kColorsPerPalette>, 2 * kPaletteCount> lab;
+    for (std::size_t i = 0; i < states; ++i) {
+        lines[i] = i < kPaletteCount ? res.palette_lines[i]
+                                     : shadow_palette_line(res.palette_lines[i - kPaletteCount]);
+        for (std::size_t k = 0; k < kColorsPerPalette; ++k)
+            lab[i][k] = color_space::linear_to_oklab(lines[i][k]);
+    }
+
+    std::vector<std::uint8_t> initial = res.tile_palette;
+    if (shadow)
+        for (std::size_t i = 0; i < cells; ++i)
+            initial[i] += res.tile_shadow[i] * kPaletteCount;
+
+    auto render = [&](const std::vector<std::uint8_t>& map, Image& out, bool trial) {
+        auto& idx = res.pixel_index;
+        auto cell = [&](std::size_t x, std::size_t y) {
+            return (y / kTileSide) * cols + x / kTileSide;
+        };
+        float error;
+        // No feedback and an even tile origin: the central 8x8 has
+        // the same checker phase without the eight reflected copies.
+        if (trial &&
+            (dith.method == dither::Method::opt_checker || dith.method == dither::Method::none)) {
+            error = dither::diffuse_raw_buffer(
+                image, dith, [&](const OKLab& target, std::size_t x, std::size_t y) {
+                    std::size_t k;
+                    OKLab chosen;
+                    float thr = dither::pick_palette_index_with_ostro(dith.method,
+                                                                      target,
+                                                                      lab[map[cell(x, y)]],
+                                                                      x,
+                                                                      y,
+                                                                      dith.strength,
+                                                                      1,
+                                                                      k,
+                                                                      chosen);
+                    idx[y * w + x] = static_cast<std::uint8_t>(k);
+                    return dither::PickResult{chosen, thr};
+                });
+        } else {
+            error = dither::diffuse_cells_mirrored(
+                image,
+                dith,
+                kTileSide,
+                kTileSide,
+                1,
+                [&](std::size_t i) -> std::span<const OKLab> { return lab[map[i]]; },
+                idx);
+        }
+        for (std::size_t y = 0; y < h; ++y)
+            for (std::size_t x = 0; x < w; ++x)
+                out[x, y] = lines[map[cell(x, y)]][idx[y * w + x]];
+        return error;
+    };
+
+    using M = dither::Method;
+    const auto m = dith.method;
+    const bool diffuse = m == M::floyd_steinberg || m == M::atkinson || m == M::sierra_lite ||
+                         m == M::stucki || m == M::jarvis;
+    // Keep the existing path on partial tiles, transparency and large
+    // freeform maps that can depend on dedup to fit 11-bit tile numbers.
+    const bool supported = m == M::none ||
+                           (dith.strength > 0 &&
+                            (m == M::opt_checker || (diffuse && dith.error_clamp > 0)));
+    if (!opaque || w % kTileSide || h % kTileSide || cells > 2048 || !supported) {
+        res.total_error = render(initial, res.preview, false);
+        return;
+    }
+
+    // Cycle from the original choice to keep it on ties. Use only
+    // tile-local evidence so identical tiles still share one pattern.
+    struct Assignment {
+        std::vector<std::uint8_t> map;
+        std::vector<TileCost> cost;
+        Image frame;
+    };
+    std::array<Assignment, 3> choices;
+    for (auto& choice : choices) {
+        choice.map.resize(cells);
+        choice.cost.resize(cells);
+        choice.frame = Image(w, h);
+    }
+    auto map = initial;
+    Image trial(w, h);
+    for (std::size_t pass = 0; pass < states; ++pass) {
+        for (std::size_t i = 0; i < cells; ++i)
+            map[i] = static_cast<std::uint8_t>((initial[i] + pass) % states);
+        auto& out = pass ? trial : res.preview;
+        render(map, out, true);
+        for (std::size_t i = 0; i < cells; ++i) {
+            const auto x0 = i % cols * kTileSide, y0 = i / cols * kTileSide;
+            const auto c = tile_error(image, out, x0, y0);
+            auto update = [&](Assignment& choice, bool improves) {
+                if (pass && !improves) return;
+                choice.cost[i] = c;
+                choice.map[i] = map[i];
+                for (std::size_t y = y0; y < y0 + kTileSide; ++y)
+                    for (std::size_t x = x0; x < x0 + kTileSide; ++x)
+                        choice.frame[x, y] = out[x, y];
+            };
+            // Compare conservative changes with independent fits to
+            // luma and to color averaged in linear light.
+            const auto& guard = choices[0].cost[i];
+            update(choices[0], c.detail < guard.detail && c.tone < guard.tone);
+            const auto& l = choices[1].cost[i];
+            update(choices[1], c.detail + c.luma < l.detail + l.luma);
+            const auto& t = choices[2].cost[i];
+            update(choices[2], c.detail + 12 * c.tone < t.detail + 12 * t.tone);
+        }
+    }
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(image.pixels(), w, h);
+    float score = ssimulacra2::compute(ref, res.preview.pixels());
+    const std::vector<std::uint8_t>* best = &initial;
+    for (const auto& choice : choices) {
+        if (choice.map == initial || choice.map == *best) continue;
+        float next = ssimulacra2::compute(ref, choice.frame.pixels());
+        if (next > score + 0.001f) {
+            score = next;
+            best = &choice.map;
+        }
+    }
+    for (std::size_t i = 0; i < cells; ++i) {
+        res.tile_palette[i] = (*best)[i] % kPaletteCount;
+        if (shadow) res.tile_shadow[i] = (*best)[i] / kPaletteCount;
+    }
+    // Run the usual driver once on the winning map for indices and
+    // its original mirrored-block quantization error statistic.
+    res.total_error = render(*best, res.preview, false);
 }
 
 namespace {

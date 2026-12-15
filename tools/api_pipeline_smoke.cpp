@@ -156,6 +156,7 @@ int main(int argc, char** argv) {
     opts.mode = "lores";
     std::string in_path, out_path, raw_out, pal_out, meta_out, viewer_out;
     bool apply_tuning = false;
+    bool dither_explicit = false;
     bool dither_strength_set = false;
     bool error_clamp_set = false;
     bool refine_set = false;
@@ -202,8 +203,10 @@ int main(int argc, char** argv) {
         else if (a == "--lock-color0") opts.lock_color0 = true;
         else if (a == "--no-lock-color0") opts.lock_color0 = false;
         else if (a == "--slice-changes") opts.copper_changes = std::atoi(std::string(next(a)).c_str());
-        else if (a == "--dither") opts.dither = std::string(next(a));
-        else if (a == "--dither-strength") {
+        else if (a == "--dither") {
+            opts.dither = std::string(next(a));
+            dither_explicit = true;
+        } else if (a == "--dither-strength") {
             opts.dither_strength = std::stof(std::string(next(a)));
             dither_strength_set = true;
         }
@@ -338,12 +341,8 @@ int main(int argc, char** argv) {
         // them explicitly, mirroring make_api_options' new behavior.
         if (!dither_strength_set) opts.dither_strength = -1.0f;
         if (!error_clamp_set)     opts.error_clamp     = -1.0f;
-        // Per-mode dither auto-override: main.cpp picks opt-checker for
-        // Genesis (tile-aligned 4×4 ordered dither — preserves tile
-        // dedup across cells, ~40 % VRAM savings on photos vs FS which
-        // serpentines across tile boundaries). Web frontend has the
-        // same override. Smoke must mirror it for byte-equality.
-        bool dither_explicit = (opts.dither != "" && opts.dither != "floyd-steinberg");
+        // Genesis defaults to opt-checker only when --dither was
+        // omitted. An explicit Floyd–Steinberg request must survive.
         if (!dither_explicit && opts.mode.starts_with("genesis")) {
             opts.dither = "opt-checker";
         }

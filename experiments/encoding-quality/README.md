@@ -6344,3 +6344,236 @@ eight-color strokes and ramps, and Hires dark checker and lines.
   writes in Strips and replay before comparing. For HAM6/8
   include the span to the next overwrite of each held channel.
   Recheck both local comparison URLs after the wrapper refresh.
+
+## 2026-12-15 · Dithered palette lines on Genesis
+
+Start from 22c96f68 (encoder 90ff1f9f). The previous wrapper
+finished its web manifest check and verified the push. Carry
+forward the saved full-strips-abe87528.json comparison. HAM6
+Strips at width 320, Atkinson and default swaps improved
+fantasy.jpg 79.25 → 79.67 S2 and photo.jpg 66.99 → 67.22
+from 360bb4af to abe87528.
+
+### Inspection and plan
+
+The four Genesis entries in the 135-case survey share a picker.
+It clusters BGR333-snapped tiles, tests shadow on just the
+assigned line against the snapped target, then runs mirrored
+diffusion on the original. An earlier nearest-color reassignment
+and palette rebuild lost up to 2.3 dB on lovers and fantasy
+according to genesis.cpp. Freeze the four lines instead. Test
+all four or eight actual displayed patterns per source tile,
+including the default opt-checker. Compare internal stroke
+and tone errors with and without steps crossing tile borders.
+Check repeated tiles, priority, flips and decoded color against
+the exported data before drawing conclusions from the preview.
+
+### Baseline replay
+
+- Use the previous pass's final Release binary. Only generated
+  assets changed after its encoder commit. Crop examples to
+  the center 256×224 (H32) or 320×224 (H40) in RGB, save as
+  PNG, request no scaling. Repeat detail_fixture.py twice in
+  each direction and take the top left at the same dimensions.
+  Keep the original 224×144 region for individual strokes.
+- Parse the big-endian map and 64 CRAM words after the 32-byte
+  patterns, reversing flips before looking up the line. Check
+  nonzero nibbles, address range, CRAM padding and priority.
+  An early decoder rounding half of 255 to BGR333 level 4
+  disagreed with the native preview on saturated shadow pixels
+  (146 vs 109). Use the three-bit right shift for every level.
+- The first API comparison on explicit Floyd–Steinberg (FS)
+  exercised opt-checker instead. Found an issue in the native
+  smoke driver. It inferred omission by comparing the method
+  string with the FS default. Track presence of --dither as
+  the CLI does. Only the Genesis test override consults this
+  flag. No change to CLI defaults, web settings or dispatch.
+- The last wrapper's comparison sites point to 22c96f68 and
+  138118da. Verified both extracted asset trees against their
+  committed manifests (94d8c8b36ac6 and 2d613c1dbb7c asset
+  hash prefixes). HTTP to 127.0.0.1 ports 4173 and 4174 was
+  unavailable and the sandbox denied the retry. The current
+  pass's release and preview update occur after handoff.
+
+### Development trials
+
+Start each map at the clustered choice. Cycle through the
+remaining palette lines and, if available, their shadow views.
+Exclude index zero. Compare the actual resulting 8×8 patterns
+with the unsnapped source. For each rule keep the original
+frame unless S2 rises by more than 0.001. The figures below
+include ties at CLI precision.
+
+- Sum squared RGB and luma residuals plus squared differences
+  of luma residuals along both axes, all in sRGB. Add four
+  times the squared luma error of every overlapping 2×2 mean
+  within the tile. Six wins in 54 cases, +0.365 mean, five on
+  Asterix alone. H40 FS improved 38.78 → 44.15. The no-dither
+  shadow digits gained 4.19 but dark step error rose 4.23 →
+  4.82. Check the dark stroke groups before accepting that case.
+- Include the neighboring pixel of the original rendering for
+  every step crossing a tile edge. On 18 H32 and H40 Shadow
+  cases (digits, Asterix, lovers, fantasy and photo with
+  opt-checker, the first two and photo with FS, plus H32
+  Atkinson digits and H40 Shadow Sierra Lite digits) both
+  rules won three times. Mean gain fell from 0.401 to 0.396.
+  Average improvement in 8×8 boundary step error increased from
+  0.249 to 0.267. Leave the neighbor term out. It can assign
+  identical source tiles differently.
+- Instead of the 2×2 luma term, average linear RGB over each
+  2×2, convert back to sRGB and give squared differences in
+  those colors weight 12. On the same set plus grungy for the
+  four mode and method combinations, six of 22 improved, mean
+  +0.728. Fantasy H32 gained 6.03. A third rule requires
+  strict improvement in both detail (the sum before the 2×2
+  term) and linear-average color relative to the running
+  winner. It improved 14 of 22, averaging +0.912. On H32 FS
+  photo gained 1.74 and strong-edge error fell 17.60 → 16.88.
+  Retain all three tile-local rules as they use the same
+  dithered tiles. Compare their frames on a shared S2 reference.
+
+### Combined native quality and hardware replay
+
+[54 paired native screens](genesis-detail.csv) at 224 lines
+use the exact inputs above. The baseline and candidate rows
+include the tile count after flip dedup and the mean absolute
+luma step error across eight-pixel boundaries (seam8). Other
+metrics follow details.py. Replayed all 108 exports, recomputed
+the detail metrics and checked all 128 CRAM bytes against the
+baseline in each pair. S2 is the whole-screen CLI score. Kept
+the sources, exports and native RGB replays locally under the
+ignored build/encoding-quality/22c96f68-genesis directory.
+
+| Mode | opt-checker wins / 8 | Mean ΔS2 | FS wins / 3 | Mean ΔS2 |
+| --- | ---: | ---: | ---: | ---: |
+| H32 | 5 | 1.618 | 2 | 0.703 |
+| H40 | 4 | 0.848 | 2 | 1.897 |
+| H32 Shadow | 4 | 1.799 | 2 | 0.627 |
+| H40 Shadow | 3 | 1.010 | 3 | 1.993 |
+
+- With Atkinson, Sierra Lite, Stucki, Jarvis and none included,
+  32 wins, 22 ties and no losses at two decimals. Mean S2
+  35.880 → 37.067 (+1.188). Each screen has equal weight.
+  Strong-edge step error fell on 24 and rose on eight, averaging
+  15.632 → 15.423. Loss 8.817 → 8.680, excess 6.815 → 6.744
+  and flat-side return 6.192 → 5.948. Mean seam8 fell from
+  13.600 to 13.361. Aligned 2×2 tone improved on 32, tied on
+  22. Dark step error over 45 screens with eligible pairs fell
+  16.044 → 15.685, with six regressions.
+- At native size H40 Shadow FS Asterix shows less speckling
+  in the dark collar. S2 improved 38.99 → 44.36, edge error
+  16.665 → 15.357, return 4.576 → 3.844 and dark error
+  8.163 → 6.235. H32 Shadow opt-checker fantasy gained the
+  most S2 (35.18 → 44.31). Fewer abrupt color changes show
+  around the beard and robe, but the checker pattern is still
+  evident and dark error rose 17.423 → 17.982. On grungy the
+  four extra kernels all gained S2 but strong-edge error rose
+  by 0.008 to 0.194, worst on Sierra Lite. H32 opt-checker
+  chuck29 gained 4.46 with 0.445 more excess contrast.
+- H32 opt-checker digits improved 28.49 → 28.59. Digit,
+  horizontal and checker errors fell from 15.398, 14.426 and
+  8.719 to 15.371, 14.411 and 8.560. Vertical error rose
+  11.773 → 11.779 and strong-edge error rose by 0.029. Dark
+  rows look virtually unchanged. The dark checker still
+  reverses all measured steps of four or more in this phase.
+  H40 Shadow FS moved 44.64 → 44.68. Digits improved 12.339
+  → 12.311 and both hairline directions improved, but checker
+  error rose 9.267 → 9.294.
+- Kept the no-dither gain on H32 Shadow digits. Previously
+  almost blank strokes are more visible, with a red cast.
+  Correctly directed dark digit steps rose from 8.74% to
+  42.23% and verticals from zero to 62.93%. Dark digit
+  reversals rose from zero to 0.67%. Contrast is too high
+  on several restored strokes. This is also the one screen
+  with more tiles, 343 → 395 (+1,664 bytes). Twelve screens
+  used fewer tiles. Mean count 840.09 → 837.28. Selection
+  bypasses maps over 2,048 cells so large freeform exports
+  relying on pattern reuse to fit 11 bits stay on their old
+  path. No change to the packer or map layout.
+
+### Full frames and runtime
+
+Use CLI defaults on the original examples, including fitting
+to the target screen and the automatic Genesis checker. These
+are full-image preview S2 scores, separate from exported
+native replay. In 24 comparisons, 21 wins and three ties,
+mean +2.519. Photo remains low even after a large gain.
+
+| Source | H32 | H40 | H32 Shadow | H40 Shadow |
+| --- | ---: | ---: | ---: | ---: |
+| fantasy.png | 41.07 → 43.37 | 40.75 → 44.17 | 38.87 → 44.79 | 39.61 → 44.30 |
+| lovers.jpg | 38.70 → 39.69 | 32.13 → 34.27 | 37.44 → 39.76 | 31.70 → 32.60 |
+| photo.jpg | 6.87 → 7.34 | 1.20 → 8.87 | 6.85 → 7.33 | 1.17 → 8.75 |
+| chuck29.png | 35.30 → 35.88 | 29.82 → 29.82 | 34.90 → 34.90 | 31.16 → 31.16 |
+| asterix.png | 45.13 → 48.71 | 47.54 → 50.73 | 44.75 → 48.78 | 47.68 → 50.84 |
+| macaw.jpg | 35.89 → 37.02 | 28.59 → 31.54 | 34.23 → 35.43 | 28.26 → 30.02 |
+
+Timed one additional binary export per build and mode on
+the repeated chart with alternating order. Checked the bytes
+against the previous run. Mean child CPU seconds including
+startup rose 0.547 → 0.790 (1.44×) for opt-checker and
+0.576 → 1.995 (3.46×) for FS. H40 Shadow FS took 2.661
+seconds. Other builds and tests ran concurrently. No web
+timing claim. Checker and none can skip the reflected copies
+during the search because they have no feedback and the
+even tile origin preserves phase. Diffusion uses the mirrored
+driver on every line. All winners go through that driver for
+final indices and quantization error.
+
+### Verification and next experiments
+
+- Native Release CLI and API benchmarks linked the changed
+  objects against cached Release objects. The executable text
+  of both matched the final fresh CMake builds. Both sets of
+  54 CLI binary replays matched the native API pixel for pixel
+  with the corrected smoke driver. Re-scoring those PNGs
+  against the same source agreed within 0.01 S2. This checks
+  the exported display model, not an analog display or emulator.
+  The new genesis-palette-detail CTest exercises repeated
+  lettering and FS Asterix in shadow mode. It passed, as did
+  all 15 independent detail metric tests.
+- Seven controls preserved baseline bytes. Bayer 4×4,
+  opt-line, FS with zero clamp, Atkinson and opt-checker with
+  zero strength, an alpha input with Atkinson and a solid
+  2,112-cell no-dither map. A 209×135 CLI input was centered
+  in 256×224 before encoding so it changed legitimately.
+  It did not exercise the partial-tile bypass.
+- Another 35 CTests passed. Smoke included Genesis raw,
+  header, no-output and default CLI/API, plus Sliced Lores
+  Atkinson. Export checks included plain OCS, AGA 64–256,
+  Sliced OCS, AGA and dual playfield, plain and Sliced HAM6
+  and HAM8, Strips Lores 1–4, dual playfield, HAM6 and EHB,
+  exact depth zones, Mode 7, Master System and Game Gear.
+  No new quality measurements for these controls. Both
+  shadow defaults from survey.py also matched CLI/API at
+  native size. No shared dispatch change, so kept the last
+  full 135-case survey. No Makena paths changed. Matched
+  all 13 local rows against shootout.csv and checked the
+  35-row descending order and 32/256-color narrative without
+  rerunning any encodes. WASM and production checks follow
+  in the release wrapper.
+- Next return to regular Amiga diffusion. In compare_patches
+  the final acceptance still uses aligned 8×8 regions. Try
+  the conservative joint detail and linear-average test above
+  on two offset grids. On monochrome grungy check all four
+  4×4 boundary phases and runs of eight. On regular AGA test
+  replacing the weakest stroke patches with the runner-up
+  only where source polarity and local mean both improve.
+- For Genesis try a local phase choice on inverted dark
+  opt-checker tiles, keeping identical tiles together. On
+  no-dither output test spare BGR333 inks minimizing dark
+  overshoot under both priority states. Cache mirrored
+  patterns for repeated source tiles and their actual
+  palette views. Retain the same error total and replay.
+- For the next console rotation, sms.cpp uses two palettes
+  with index zero available. Its Lloyd update dithers the
+  mean against the majority palette of each shared pattern.
+  Compare a second pattern from the minority line and score
+  both across every use, including flips. Also allow both
+  lines at assignment before the final tile count check.
+- Sliced and Strips still compare whole opposite scans.
+  Try the two-term acceptance on actual displayed pixels
+  after Copper limits, starting with Sliced Lores Asterix and
+  EHB Strips space3. Keep register writes fixed. For HAM6/8
+  include every dependent pixel to the next channel reset.
+  Recheck the live comparison sites after the wrapper update.

@@ -3055,6 +3055,10 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/asterix.png --out out.iff --score-min 79.12
             -- --mode lores --depth 5 --best --crop 720,496,96,64 --no-scale)
+    add_test(NAME genesis-palette-detail
+        COMMAND ${PNG2AMIGA_PYTHON} -B
+            ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_genesis.py
+            $<TARGET_FILE:png2amiga> $<TARGET_FILE:api_pipeline_smoke>)
     add_test(NAME snes-mode7-detail
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_mode7.py

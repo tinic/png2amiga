@@ -2761,67 +2761,16 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                   snapped, static_cast<float>(options.palette_diversity))
                             : genesis::cluster_tiles_into_palettes(
                                   snapped, static_cast<float>(options.palette_diversity));
-        auto tiles_x = (w + genesis::kTileSide - 1) / genesis::kTileSide;
+        // 3. Compare palette lines after rendering the unsnapped source.
+        genesis::render_tiles(*image, dith, gres, !has_transparency);
+        const auto& tile_shadow = gres.tile_shadow;
 
-        // 3. Pre-convert each palette line to OKLab so the picker is cheap.
-        //    For S/H modes also pre-compute the shadowed-palette views so
-        //    shadow tiles' picker scores against the correct effective
-        //    color set.
-        std::array<std::vector<color_space::OKLab>, genesis::kPaletteCount> palette_lab, shadow_lab;
-        std::array<std::vector<Color3f>, genesis::kPaletteCount> shadow_lines;
-        for (std::size_t k = 0; k < genesis::kPaletteCount; ++k) {
-            palette_lab[k].resize(genesis::kColorsPerPalette);
-            for (std::size_t i = 0; i < genesis::kColorsPerPalette; ++i)
-                palette_lab[k][i] = color_space::linear_to_oklab(gres.palette_lines[k][i]);
-            if (sh_mode) {
-                shadow_lines[k] = genesis::shadow_palette_line(gres.palette_lines[k]);
-                shadow_lab[k].resize(genesis::kColorsPerPalette);
-                for (std::size_t i = 0; i < genesis::kColorsPerPalette; ++i)
-                    shadow_lab[k][i] = color_space::linear_to_oklab(shadow_lines[k][i]);
-            }
-        }
-
-        // 4. Per-pixel re-quantise via per-tile mirrored 3×3 ED
-        //    (dither::diffuse_cells_mirrored). Identical source tiles
-        //    produce identical post-ED patterns → cleaner dedup. Same
-        //    approach as c64 charset (commit 7236237).
-        Image rendered(w, h);
-        std::vector<std::uint8_t>& pixel_index = gres.pixel_index;
-        const std::vector<std::uint8_t>& tile_pal = gres.tile_palette;
-        const std::vector<std::uint8_t>& tile_shadow = gres.tile_shadow;
-        constexpr std::size_t kTS = genesis::kTileSide;  // 8
-        auto tiles_y = (h + kTS - 1) / kTS;
-        float te = dither::diffuse_cells_mirrored(
-            *image,
-            dith,
-            kTS,
-            kTS,
-            /*k_min=*/1,
-            [&](std::size_t cell) -> std::span<const color_space::OKLab> {
-                std::uint8_t pal = tile_pal[cell];
-                bool shadowed = sh_mode && tile_shadow[cell] != 0;
-                return shadowed ? shadow_lab[pal] : palette_lab[pal];
-            },
-            pixel_index);
-        for (std::size_t y = 0; y < h; ++y) {
-            for (std::size_t x = 0; x < w; ++x) {
-                std::size_t cell = (y / kTS) * tiles_x + (x / kTS);
-                std::uint8_t pal = tile_pal[cell];
-                bool shadowed = sh_mode && tile_shadow[cell] != 0;
-                std::uint8_t k = pixel_index[y * w + x];
-                rendered[x, y] = shadowed ? shadow_lines[pal][k] : gres.palette_lines[pal][k];
-            }
-        }
-
-        gres.preview = rendered;
-        gres.total_error = te;
-
-        // 5. Tile-dedup with H/V/H+V flip detection. Two cells with the
+        // 4. Tile-dedup with H/V/H+V flip detection. Two cells with the
         //    same pixel-index pattern share VRAM bytes; per-cell palette
         //    + flips live in the tilemap. Cuts VRAM by ~30-70% on title
         //    art with repeated regions (skies, gradients, decorations).
         auto dedup = genesis::dedup_tiles(gres.pixel_index, gres.tile_palette, w, h);
-        auto total_cells = tiles_x * tiles_y;
+        auto total_cells = gres.tile_palette.size();
 
         // Build the three byte streams: tile bytes, tilemap cells (u16),
         // palette CRAM words (u16). The single .bin stream concatenates
@@ -2876,7 +2825,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                 flat_palette.push_back(c);
 
         PipelineResult result;
-        result.rendered = std::move(rendered);
+        result.rendered = std::move(gres.preview);
         result.palette = std::move(flat_palette);
         result.indices = std::move(gres.pixel_index);
         result.planes.depth = 4;
@@ -2885,7 +2834,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
         result.interlace = false;
         result.has_transparency = has_transparency;
         result.transparency_mask = tmask;
-        result.finalize_psnr(*image, te);
+        result.finalize_psnr(*image, gres.total_error);
         result.raw_frame = std::move(raw);
         result.genesis_unique_tiles = dedup.tiles.size();
         result.tile_data_bytes = dedup.tiles.size() * 32;  // 4bpp 8×8

@@ -2,31 +2,8 @@
 
 // Sega Genesis / Mega Drive encoder.
 //
-// Three responsibilities:
-//
-//   * cluster_tiles_into_palettes: assign each 8×8 tile of the source image
-//     to one of N palette lines (Genesis fixes N at 4) using k-means in
-//     OKLab over per-tile color-set centroids. Reuses quantize::quantize
-//     to extract each cluster's 15 best entries (color 0 reserved as
-//     transparent / backdrop).
-//
-//   * Per-pixel re-quantisation against the assigned per-tile palette
-//     happens in api.cpp via dither::diffuse_raw_buffer with a picker
-//     closure — no new ED scaffolding here.
-//
-//   * Format helpers: pack indices into Genesis 4-bpp tile bytes, encode
-//     tilemap cells (16-bit: priority + palette + flips + tile index),
-//     pack CRAM words (BGR333 padded, see console_color::to_bgr333_word).
-//
-// Design notes / what this file deliberately does NOT do:
-//   * Does NOT reimplement median-cut — uses quantize::quantize on each
-//     cluster's pixel set.
-//   * Does NOT reimplement error diffusion — picker closure into the
-//     central driver does the per-pixel work.
-//   * Does NOT support Shadow/Highlight (S/H) yet — that's a follow-up.
-//   * Does NOT do tile-deduplication / flip-detection yet — emits one
-//     tile per 8×8 cell (palette-bound), tilemap is dense. A later pass
-//     can dedupe by hashing tile pixel arrays.
+// Cluster tiles, compare palette lines after mirrored dithering,
+// then share identical 4bpp patterns across palettes and flips.
 
 #include "types.hpp"
 
@@ -34,6 +11,10 @@
 #include <cstdint>
 #include <span>
 #include <vector>
+
+namespace png2amiga::dither {
+struct Settings;
+}
 
 namespace png2amiga::genesis {
 
@@ -98,6 +79,11 @@ GenesisResult cluster_tiles_into_palettes_sh(const Image& image, float palette_d
 // closely; bit-exact would halve the 3-bit DAC value with truncation —
 // the float approximation is within 1 DAC step).
 std::vector<Color3f> shadow_palette_line(std::span<const Color3f> base);
+
+// Render the clustered image and refine its tile assignments against
+// the unsnapped source before packing the tilemap.
+void render_tiles(const Image& image, const dither::Settings& dith, GenesisResult& res,
+                  bool opaque);
 
 // Per-cell tilemap entry resolved after dedup. Mirrors the bit layout of
 // encode_tilemap_cell — kept as a struct so the dedup output is clean
