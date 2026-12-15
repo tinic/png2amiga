@@ -35,6 +35,7 @@
 #include "check_msx.hpp"
 #include "check_retro.hpp"
 #include "check_cga160.hpp"
+#include "cga_composite.hpp"
 #include "check_tandy.hpp"
 #include "ham.hpp"
 #include "check_ham_quality.hpp"
@@ -156,6 +157,24 @@ int check_ham_beam() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    // Replay a mode 06 viewer's banked bytes with its actual 0x3D9 value.
+    if (argc == 6 && std::strcmp(argv[1], "--replay-cga-composite") == 0) {
+        const auto card = std::string_view(argv[2]);
+        const int fg = std::atoi(argv[3]);
+        if ((card != "old" && card != "new") || fg < 1 || fg > 15) return 2;
+        const auto raw = read_file(argv[4]);
+        if (raw.size() != 16384) return 2;
+        const auto ctx = cga_composite::make_context({card == "new", 0x1A});
+        Image image(640, 200);
+        std::array<std::uint8_t, 640> row;
+        for (std::size_t y = 0; y < image.height(); ++y) {
+            const auto offset = (y % 2) * 8192 + (y / 2) * 80;
+            for (std::size_t x = 0; x < row.size(); ++x)
+                row[x] = raw[offset + x / 8] & (128 >> (x % 8)) ? static_cast<std::uint8_t>(fg) : 0;
+            cga_composite::decode_line(row, image.row(y), ctx);
+        }
+        return png_io::save(argv[5], image) ? 0 : 1;
+    }
     if (argc == 2 && std::strcmp(argv[1], "--check-copper-diffusion") == 0)
         return check_copper_diffusion();
     if (argc == 2 && std::strcmp(argv[1], "--check-tandy") == 0) return check_tandy();
@@ -225,6 +244,11 @@ int main(int argc, char** argv) {
             opts.tile_reserve = std::stoul(std::string(next(a)));
         else if (a == "--c64-petscii-graphics")
             opts.c64_petscii_graphics_only = true;
+        else if (a == "--cga-composite-card") {
+            const auto card = next(a);
+            if (card != "old" && card != "new") return 2;
+            opts.cga_composite_new_cga = card == "new";
+        }
         else if (a == "--cga-text-metric")
             opts.cga_text_metric = std::string(next(a));
         else if (a == "--interlace") opts.interlace = true;

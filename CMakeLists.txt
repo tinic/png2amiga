@@ -3078,6 +3078,10 @@ sys.exit(0 if ok else 1)")
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_msx2.py
             $<TARGET_FILE:png2amiga> $<TARGET_FILE:api_pipeline_smoke>)
+    add_test(NAME cga-composite-replay
+        COMMAND ${PNG2AMIGA_PYTHON} -B
+            ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_composite.py
+            $<TARGET_FILE:png2amiga> $<TARGET_FILE:api_pipeline_smoke>)
     add_test(NAME cga-320-replay
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_cga.py

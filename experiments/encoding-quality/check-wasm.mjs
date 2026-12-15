@@ -31,12 +31,35 @@ async function checkCga(encoder) {
   }
 }
 
+async function checkComposite(encoder) {
+  const image = new Uint8Array(await readFile('examples/space3.png'))
+  const cards = []
+  for (const cgaCompositeNewCga of [false, true]) {
+    const opts = { mode: 'cga-composite-hires', cgaCompositeNewCga }
+    const frame = encoder.convertRGBA(image, opts)
+    const raw = encoder.convertRaw(image, opts)
+    const viewer = encoder.convertViewer(image, opts)
+    for (const result of [frame, raw, viewer]) assert.ok(!result.error, result.error)
+    assert.equal(frame.rgba.length, 640 * 200 * 4)
+    assert.ok(Number.isFinite(frame.s2))
+    assert.equal(raw.data.length, 16384)
+    assert.match(viewer.header, /outb\(0x3D8, 0x1A\)/)
+    assert.match(viewer.header, /outb\(0x3D9, 0x0[1-9A-F]\)/)
+    const bank = viewer.header.match(/_data\[16384\] = \{([^}]+)\}/)[1]
+    const bytes = Uint8Array.from(bank.match(/0x[0-9A-F]{2}/gi), x => parseInt(x, 16))
+    assert.deepEqual(bytes, new Uint8Array(raw.data))
+    cards.push(new Uint8Array(frame.rgba))
+  }
+  assert.notDeepEqual(cards[0], cards[1])
+}
+
 const image = new Uint8Array(await readFile('examples/chuck29.png'))
 for (const name of ['png2amiga', 'png2amiga-nosimd']) {
   const path = resolve('build-wasm', name)
   const { default: create } = await import(pathToFileURL(path + '.js').href)
   const encoder = await create({ wasmBinary: await readFile(path + '.wasm') })
   await checkCga(encoder)
+  await checkComposite(encoder)
   const convert = (width, best, options = {}) => {
     const mode = options.mode || 'ham6'
     const r = encoder.convertRGBA(image, { mode, width, best, ...options })

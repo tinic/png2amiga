@@ -26,6 +26,8 @@
 #include <span>
 #include <vector>
 
+namespace png2amiga::dither { struct Settings; }
+
 namespace png2amiga::cga_composite {
 
 // Parameters for the NTSC composite simulator. We pin the analog-stage
@@ -66,6 +68,22 @@ void decode_line(std::span<const std::uint8_t> in,
                  std::span<Color3f> out,
                  const Context& ctx,
                  std::uint8_t border = 0);
+
+// Mode 06 uses black and a single RGBI foreground across the screen.
+// Rank before optional range matching, then dither the four-pixel cells.
+using Foregrounds = std::array<std::uint8_t, 3>;
+Foregrounds rank_foregrounds(const Image& source, const Context& ctx);
+std::vector<Color3f> anchors(std::uint8_t fg, const Context& ctx);
+
+float decoded_error(const Image& source, const Image& rendered);
+
+struct HiresFrame {
+    std::uint8_t fg{};
+    std::vector<std::uint8_t> indices;
+    Image rendered;
+};
+HiresFrame encode_hires(const Image& source, const Context& ctx,
+                        const dither::Settings& settings, Foregrounds choices, bool refine);
 
 // Pick the 4-bit RGBI pixel sequence whose decode_line() result best
 // matches `src` in OKLab. `out` and `src` are width-N row data.
