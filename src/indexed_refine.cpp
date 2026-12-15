@@ -796,11 +796,13 @@ void refine_two_inks(const Image& source,
             for (int sign : {-1, 1}) {
                 const int channel = ((code / step) & 15) + sign;
                 if (channel < 0 || channel > 15) continue;
+                const auto ink = palette::ocs_to_linear(
+                    static_cast<std::uint16_t>(code + sign * step));
+                if (ink == colors[1 - k]) continue;
                 auto pal = colors;
-                pal[k] = palette::ocs_to_linear(static_cast<std::uint16_t>(code + sign * step));
-                if (pal[0] != pal[1] && color_error(image, pal, output) <= color_limit &&
-                    accept(pal, output))
-                    colors = std::move(pal);
+                pal[k] = ink;
+                if (color_error(image, pal, output) <= color_limit && accept(pal, output))
+                    colors[k] = ink;
             }
         }
     }
@@ -1215,10 +1217,13 @@ void refine_regular(const Image& source,
     const auto pixels = source.pixels();
     const auto count = std::min<std::size_t>(8192, pixels.size());
     points.reserve(count);
+    // Split the product before dividing so the interval start also fits
+    // 32-bit size_t. Both i and the remainder are less than 8192.
+    const auto stride = pixels.size() / count;
+    const auto remainder = pixels.size() % count;
     for (std::size_t i = 0; i < count; ++i) {
-        auto start = static_cast<std::size_t>(static_cast<std::uint64_t>(i) * pixels.size() /
-                                              count);
-        auto offset = (static_cast<std::uint32_t>(i) * 2654435769u >> 7) % (pixels.size() / count);
+        const auto start = i * stride + i * remainder / count;
+        auto offset = (static_cast<std::uint32_t>(i) * 2654435769u >> 7) % stride;
         auto c = linear_to_oklab(pixels[start + offset]);
         auto index = bin(c.L) * 256 + bin(c.a * 2 + 0.5f) * 16 + bin(c.b * 2 + 0.5f);
         points.push_back({c, index, 0, 0, 0});

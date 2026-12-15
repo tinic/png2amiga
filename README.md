@@ -1006,7 +1006,7 @@ hashing.
 -->
 
 ```
-png2amiga 1.122.0.1372
+png2amiga 1.122.1.1374
 
 Usage: png2amiga [options] input.[png|jpg|webp] [-o output.[png|iff|h|raw|pal|pi1|pi2|pi3|nibnib]]
 
