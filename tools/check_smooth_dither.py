@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Smooth dither on a generated gradient: less banding and a closer blurred
-tone than Floyd-Steinberg, in plain, sliced and strips modes; on strips no
+tone than Floyd-Steinberg with a common plain palette, plus comparisons
+with automatic palettes in sliced and strips modes. On strips require no
 boundary column further off than Floyd-Steinberg's, for Smooth and DBS;
 rejected on HAM.
 
@@ -81,6 +82,13 @@ def main():
                  'sliced': ['lores', '--depth', '4', '--sliced'],
                  'strips': ['lores', '--depth', '4', '--strips'],
                  'ehb-strips': ['ehb', '--strips']}
+        # Plain Floyd-Steinberg now refits its palette during diffusion.
+        # Compare the kernels on the same independently quantized colors.
+        # Also check both automatic encodes against absolute quality limits.
+        palette = tmp / 'gradient.iff'
+        subprocess.run([cli, str(src), '--mode', *modes['plain'], '--dither', 'none',
+                        '-o', str(palette)], capture_output=True, check=True)
+        modes['plain-fixed'] = [*modes['plain'], '--palette', str(palette)]
         for name, flags in modes.items():
             result = {}
             for d in ('floyd-steinberg', 'smooth') + (('dbs',) if 'strips' in name else ()):
@@ -94,7 +102,12 @@ def main():
                 result[d] = metrics(src, out)
                 print(f'{name}_{d}_blur_err={result[d][0]:.4f} {name}_{d}_band={result[d][1]:.3f} '
                       f'{name}_{d}_column={result[d][2]:.1f}')
-            if result['smooth'][1] >= result['floyd-steinberg'][1]:
+            if name == 'plain':
+                # December reference scores were 0.117 and 0.114, respectively.
+                for d in ('smooth', 'floyd-steinberg'):
+                    if result[d][1] > 0.13:
+                        failures.append(f'{name}: {d} banding exceeds 0.13')
+            elif result['smooth'][1] >= result['floyd-steinberg'][1]:
                 failures.append(f'{name}: smooth bands as much as floyd-steinberg')
             if result['smooth'][0] >= result['floyd-steinberg'][0]:
                 failures.append(f'{name}: smooth tone no closer than floyd-steinberg')
