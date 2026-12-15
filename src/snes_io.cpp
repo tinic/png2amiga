@@ -4,6 +4,7 @@
 #include "console_color.hpp"
 #include "dither.hpp"
 #include "oklab_simd.hpp"
+#include "palette_pairs.hpp"
 #include "quantize.hpp"
 #include "tile_merge.hpp"
 
@@ -1332,6 +1333,16 @@ Result<Mode7EncodedFrame> encode_snes_mode7(const Image& source,
             }
             for (int ts = 0; ts < nb_tile_sweeps; ++ts)
                 if (tile_descent() == 0) break;
+        }
+
+        if (palette_pairs::regular_diffusion(dither_settings)) {
+            std::vector<Color3f> colors = out.palette;
+            if (direct_color) {
+                colors.resize(256);
+                for (std::size_t b = 0; b < colors.size(); ++b)
+                    colors[b] = byte_lin(static_cast<std::uint8_t>(b));
+            }
+            palette_pairs::refine_mode7(source, colors, alts, tilemap, tiles);
         }
     }
     report(kStageQuant + kStagePack + kStageLloyd, "rendering preview");

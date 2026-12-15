@@ -5811,3 +5811,247 @@ suffixes. Rechecked source pixels, decoded bytes and metrics.
   interval boundaries and clipped writes. For HAM6/8 include
   held-channel dependencies through the next overwrite. Recheck
   both local comparison URLs after the wrapper refreshes them.
+
+## 2026-12-15 · Shared strokes in SNES Mode 7
+
+Start at f612a4c4 (encoder afa3460d). The heartbeat recorded a
+clean tree and verified the previous push and web assets. Reused
+the saved full-strips-abe87528.json results for HAM6 Strips at
+320 pixels with Atkinson and default swaps. From 360bb4af to
+abe87528, fantasy.jpg rose 79.25 → 79.67 S2 and photo.jpg
+66.99 → 67.22. No new HAM measurements in these figures.
+
+### Inspection and plan
+
+The final Mode 7 descent minimizes mostly blurred OKLab error.
+A moved byte affects the same position in every cell showing
+its tile. Test the unblurred steps in all those cells, including
+neighbors across seams. Compare with restoring the original
+per-cell diffusion bytes wherever the final map leaves unused
+slots. Keep the hardware palette, requested diffusion and tile
+count. Measure from saved exports on the native 256×224 grid.
+
+### Development screens
+
+Reused the cached Release CLI for the first exports. Mode 7
+has the same encoder and call site as at f612a4c4. The four
+Floyd–Steinberg digit and Asterix replays reproduced the last
+entry's scores and referenced counts. Tested changes to these
+actual bytes without rerunning the expensive merge each time.
+
+- First, sum absolute step error changes across every use of
+  the byte, including all incident edges. Add the change in
+  absolute RGB error and twice the change in absolute 8×8
+  summed luma residual. Protect each correct polarity on steps
+  of at least four, forbid a flat step becoming reversed and
+  cap added overshoot in shadows. Two sweeps took indexed
+  Asterix from 9.64 to 10.37 S2 and strong-edge MAE from
+  20.93 to 18.30. Indexed digits dropped 70.73 → 69.55
+  and Direct digits 17.82 → 10.64 despite lower edge errors.
+  Indexed ramps gained 2.30 but 8×8 tone error rose by 0.647.
+  Reject these regressions. Direct ramps lost over 37 S2.
+- On digits, tried shadow-only edits, an individual RGB limit,
+  per-cell tone limits, and a penalty or a hard limit on aligned
+  2×2 luma error. With tile weight three, individual RGB and
+  2×2 limits together raised Direct to 18.97 but lowered indexed
+  to 70.65. Neither limit alone gave a win on either mode.
+  Testing tile weights 0, 1, 2, 5 and 8 with both limits, zero
+  gave Direct 19.12. At eight with overshoot capped in all tones,
+  indexed rose to 70.78. That variant recovered 80 correctly
+  directed steps on indexed digits, 24 in shadows. Most dark
+  digits still have too little contrast.
+
+### Specializing unused tiles
+
+Retested the spare-slot idea with the same packed inputs. Instead
+of overwriting a whole pattern with a different dither, copy the
+current tile unchanged, then let the normal stroke checks specialize
+the copy. Count references over all 16,384 map bytes, including
+the off-screen backdrop. Rank visible cells by absolute luma error
+plus absolute step errors on all four sides of each pixel. Break
+ties in raster order. Use unreferenced slots in increasing order
+and keep at least one reference to each existing tile. Replaying
+these copies before specialization gave identical pixels.
+
+Direct Color development S2 with 2×2 and RGB limits, zero tile
+weight, best of two sweeps. These are trial scores before the
+frame checks. Asterix had no spare tiles.
+
+| Input | Free slots | Starting S2 | Shared only | With copies |
+|---|---:|---:|---:|---:|
+| digits | 100 | 17.82 | 19.12 | 23.07 |
+| macaw | 11 | 7.52 | 7.22 | 8.68 |
+| maui | 10 | 1.77 | 1.79 | 2.23 |
+| space3 | 52 | −26.96 | −27.22 | −22.94 |
+
+### Retained search
+
+Only run for positive strength and clamp with Floyd–Steinberg,
+Atkinson, Jarvis, Stucki or Sierra Lite after the existing tile
+descent. Use the same alternatives as that search, the same
+packed length and the same BGR555 or Direct Color table. Skip
+partial tiles. Try the three variants above from the original
+pixels, using up to two sweeps of each. Require a gain above
+0.001 S2 over the current winner and no increase versus the
+starting frame in strong-edge error, loss, excess, all-step
+error, dark error, one-pixel return, 8×8 tone or RGB error.
+Commit tile bytes and map together only for a winning frame.
+
+### A separate palette trial
+
+Code inspection showed that the eight nearest palette indices
+can include repeated BGR555 values after palette retraining.
+Counted unique used colors in six Floyd–Steinberg exports.
+Digits used 151, Asterix 193, space3 197, macaw 204, maui 206
+and ramps 50. Offline, fill registers absent from all stored
+tile bytes with the most frequent missing BGR555 source colors,
+in descending frequency then increasing code order. Ramps had
+no missing source codes. Verified that the initial replay was
+identical before rebuilding the neighbor lists.
+
+Replayed the three local searches on these saved indexed frames
+with and without the replacement table. Using the printed trial
+metrics to screen the sweeps, Asterix rose 10.37 → 10.52, digits
+70.78 → 70.81 and space3 6.22 → 6.37. Macaw fell 29.22 → 29.19
+and maui 14.57 → 14.55. On Asterix the gain also cost 0.061
+in strong-edge loss and increased dark error. Reject unconditional
+replacement. These are research estimates from reconstructed
+palette values and a separate build of the search. Use the
+actual final binary exports below for release comparisons.
+
+### Detail fixture
+
+Native inspection shows fewer gaps in the middle and lower
+bands of Direct digits, with conspicuous colored dots still
+present in the shadows. The dark checker got slightly worse,
+11.404 → 11.446 MAE. Dark digit contrast rose 6.392 → 6.543
+against 6.636 in the source. Reversed dark digit steps fell
+from 22.84% to 21.42%. In indexed mode dark digit contrast
+remained at 2.055 and 55.54% of dark digit steps still rendered
+flat. Bright vertical hairline error fell 2.379 → 2.219 and
+checker error 2.919 → 2.805. Across the entire indexed fixture,
+5,843 of the 11,022 dark steps of at least four levels remain
+flat, down from 5,867.
+
+### Regression checks and release scope
+
+- Built f612a4c4 Release objects and linked the CLI and API with
+  the two changed translation units using the generated Release
+  commands and cached third-party libraries. Compared the trial
+  sources with the final files (one blank line removed). Only
+  the Mode 7 encoder calls the new function. Shared dispatch,
+  Amiga encoders and web option handling are unchanged.
+- New snes-mode7-detail CTest verifies exported frame bounds,
+  references, off-screen cells and palette, checks exact equality
+  with native API pixels and measures S2 and fixture regions.
+  An initial trial assertion used 5.9 for Direct one-pixel return,
+  estimated from an unnormalized sum. The measured per-pair value
+  was 5.998 versus 7.058 before. Set the regression limit to 6.4,
+  require S2 above the shared-only trial and check reference use.
+  The final standalone rerun passed. All 15 analytical tests passed.
+- On a 24×16 patch of the digit target repeated to native size,
+  11 bypass controls matched baseline export bytes. Checked
+  none, Bayer 4×4, Gilbert, zero strength and zero clamp for
+  both modes plus indexed opt-checker. Direct rejects opt-checker
+  in both builds as it has no programmable palette.
+- SIMD and scalar Emscripten Release compilation of both changed
+  units passed. Combined unlinked object growth was 30,120 and
+  30,048 bytes respectively. The previous SIMD release has about
+  85 KiB spare. Keep the existing allowance pending the wrapper's
+  final link and size checks.
+- No changed Makena paths. Checked all 35 README rows in descending
+  S2 order, all 13 png2amiga rows against shootout.csv and both
+  pngquant comparisons in the text. Kept all external results and
+  skipped duplicate timing.
+- Verified current and previous local snapshots f612a4c4 and
+  986a0616 against their committed manifests, recalculating asset
+  hashes. Both loopback HTTP requests on ports 4173 and 4174
+  failed in the sandbox. The outside-sandbox approval request
+  failed, so live checks remain pending. The wrapper owns both
+  commits, both WASM builds, the production bundle, smoke and
+  manifest checks, push and comparison refresh after handoff.
+- All 28 selected CTests passed including the corrected rerun.
+  Smoke coverage used the two affected survey modes through
+  check_api_equiv on the final native CLI and API. No new full
+  inventory run because shared mode dispatch did not change.
+  Hardware replay covered both SNES variants, regular Amiga
+  including 64–256 AGA, dual playfield, Sliced and plain HAM6/8,
+  HAM6 Best and Strips Lores 1–4, EHB, HAM6 and dual playfield.
+  Also checked exact-depth Sliced zones. These checks establish
+  correctness separately from the new SNES quality measurements.
+
+### Decoded comparisons
+
+[Mode 7 results](mode7-detail.csv) use center crops of the
+examples at 256×224 with no scaling. For space3 and ramps take
+the centered 256 columns and repeat the top 24 rows at the
+bottom. Tile detail_fixture.fixture() from the upper left and
+clip to 256×224 for digits. Use the CLI defaults for each named
+kernel without other tuning. Replay every .bin and, for indexed,
+its .pal with tools/check_snes_decode.py. Score these pixels
+against the same prepared RGB PNGs with --score-vs and details.py.
+Kept source and both decoded PNGs locally for native review.
+
+Reused the unchanged SNES path in the cached build for ten
+Floyd–Steinberg baselines. Both digit exports matched the fresh
+f612a4c4 build byte for byte. Use the fresh baseline for those
+two pairs and all eight additional kernel comparisons. Each
+seconds value measures child CPU time for a single CLI export,
+including startup. Other tests and compilation ran concurrently.
+
+| Mode | Wins / ties | Mean S2 | Strong-edge MAE | Dark MAE | One-pixel return |
+|---|---:|---:|---:|---:|---:|
+| Indexed | 9 / 1 | 30.226 → 30.681 | 10.948 → 9.961 | 4.797 → 4.555 | 2.304 → 1.928 |
+| Direct | 8 / 2 | 6.296 → 7.709 | 19.372 → 17.950 | 8.503 → 8.229 | 5.458 → 5.037 |
+
+- Mean gain across 20 pairs was 0.934 S2. Ten of 12
+  Floyd–Steinberg pairs improved. Seven of eight improved with
+  other kernels (brick Atkinson, photo Sierra Lite, chuck29
+  Jarvis and digits Stucki). No S2 losses. Both ramps outputs
+  and Direct photo were byte-identical. Strong-edge loss fell
+  11.596 → 10.775 and excess 3.564 → 3.180. Every win reduced
+  both, one-pixel return, aligned 2×2, 4×4 and 8×8 tone errors
+  and error at four-pixel boundaries. Exclude brick from dark
+  means because it has no dark pairs. Maui has just one.
+- Rechecked every decoded PNG, score and metric against the
+  corresponding source and export. No palette or length changes.
+  Each changed map byte references a previously unused slot.
+  No prior tile lost all references. Direct digits now use all
+  256 slots with Floyd–Steinberg (156 before) and Stucki (158
+  before), gaining 5.27 and 2.27 S2 respectively. Direct space3
+  still scores −22.91 despite gaining 4.05.
+- Of axial steps of four or more source levels, 17,506 recovered
+  the right polarity, including 1,002 in shadows. None lost a
+  correct polarity or changed from flat to reversed. Flat shadow
+  counts still rose by one and two on indexed and Direct chuck29
+  and by eight on Direct macaw. Reversed steps can become flat.
+  Stucki Direct dark digit contrast already exceeded the source
+  and rose 8.417 → 8.466 as fewer strokes reversed.
+- Mean CPU time for the ten fresh pairs rose 8.987 → 9.218 s
+  (+2.6%). Across all pairs it fell 8.788 → 8.583 s, including
+  the cached baselines taken during heavy compilation. Use the
+  fresh pairs for cost estimates. No speedup claim.
+
+### Next experiments
+
+- Return to regular Amiga two and four colors and Hires 16.
+  Try the aligned 2×2 tone veto on swaps across a box boundary.
+  For swaps inside the same box test all overlapping 2×2 sums
+  touching just one changed pixel. Preserve each correct step
+  and count reversals becoming flat separately. Compare the
+  dark checker and Stucki digits with the current search.
+- In indexed Mode 7, compare eight distinct displayed colors
+  with the existing eight nearest registers. Then add the
+  histogram refill as an independent candidate. Check dark
+  polarity against the existing winner, especially on Asterix.
+  Try splitting by recoverable error after direction checks
+  instead of total error on Direct photo.
+- Inspection of refine_sliced_pixels confirms that the second
+  preview for non-EHB uses render_copper_capped. Try selecting
+  between the two actual displayed colors using 2×2 sums across
+  rows. Repack and replay both fields. In diffuse_strips compare
+  the two existing masked choices at each position, including
+  both members of any excluded EHB pair. Start with Sliced
+  Lores Asterix and Strips EHB space3. For HAM6/8 account for
+  changes through each channel's next overwrite. Recheck both
+  live comparison URLs after the wrapper refresh.

@@ -87,6 +87,13 @@ inline bool regular_diffusion(const dither::Settings& settings) {
 
 enum class RegularSearch { indexed, ehb, guarded, fixed_pattern, msx2, to8 };
 
+// Refine shared 8x8 tile bytes with the final 128x128 Mode 7 map.
+void refine_mode7(const Image& source,
+                  const std::vector<Color3f>& colors,
+                  const std::vector<std::vector<std::uint8_t>>& alts,
+                  std::vector<std::uint8_t>& map,
+                  std::vector<std::uint8_t>& tiles);
+
 // CGA 320 uses fixed hardware slots. Keep the nearest-color choice
 // as the starting point for the automatic diffusion search.
 palette::CgaPalette nearest_cga(const Image& source, std::uint8_t background);

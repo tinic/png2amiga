@@ -888,6 +888,206 @@ double color_error(const dither::PrecomputedImage& image,
     return total;
 }
 
+// The blur descent can hide a one-pixel stroke. Test nearby hardware
+// colors against unblurred horizontal and vertical differences. A byte
+// is shared by every occurrence of its tile, even at a different seam.
+void refine_mode7(const Image& source,
+                  const std::vector<Color3f>& colors,
+                  const std::vector<std::vector<std::uint8_t>>& alts,
+                  std::vector<std::uint8_t>& map,
+                  std::vector<std::uint8_t>& tiles) {
+    const auto w = source.width(), h = source.height();
+    if (w % 8 || h % 8) return;
+    dither::PrecomputedImage image;
+    image.build(source);
+    std::vector<int> level, target;
+    target.reserve(w * h);
+    std::vector<Color3f> rgb;
+    for (auto c : colors) {
+        rgb.push_back(linear_to_srgb(c));
+        level.push_back(byte_luma(rgb.back()));
+    }
+    for (auto c : image.image_s)
+        target.push_back(byte_luma(c));
+
+    dither::DitherResult frame;
+    auto& pixels = frame.indices;
+    pixels.resize(w * h);
+    std::vector<int> initial_tone(w * h / 64);
+    for (std::size_t y = 0; y < h; y += 8) {
+        for (std::size_t x = 0; x < w; x += 8) {
+            const auto tile = map[y / 8 * 128 + x / 8];
+            const auto cell = y / 8 * (w / 8) + x / 8;
+            for (std::size_t p = 0; p < 64; ++p) {
+                const auto i = y * w + x + p / 8 * w + p % 8;
+                pixels[i] = tiles[tile * 64 + p];
+                initial_tone[cell] += level[pixels[i]] - target[i];
+            }
+        }
+    }
+
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), w, h);
+    float best = score_indexed(ref, colors, pixels);
+    if (!(best < 100)) return;
+    const auto limit = detail_error(image, colors, frame);
+    const auto returns = edge_returns(image, colors, frame);
+    const auto rgb_limit = color_error(image, colors, frame);
+    // The final neighbor search can leave slots unused. Duplicate
+    // high-error cells into them before refining, without changing a
+    // single displayed pixel. Count the entire map, including backdrop.
+    auto original = tiles;
+    auto layout = map;
+    std::vector<std::size_t> counts(tiles.size() / 64);
+    for (auto tile : map)
+        ++counts[tile];
+    const auto cols = w / 8;
+    auto address = [cols](std::size_t cell) {
+        return cell / cols * 128 + cell % cols;
+    };
+    auto free = std::find(counts.begin(), counts.end(), 0);
+    if (free != counts.end()) {
+        std::vector<int> residual(pixels.size());
+        for (std::size_t i = 0; i < pixels.size(); ++i)
+            residual[i] = level[pixels[i]] - target[i];
+        // Rank by absolute luma and incident step errors, seams included.
+        std::vector<std::pair<std::int64_t, std::size_t>> order(initial_tone.size());
+        for (std::size_t i = 0; i < pixels.size(); ++i) {
+            const auto cell = i / w / 8 * cols + i % w / 8;
+            auto& [cost, index] = order[cell];
+            index = cell;
+            const int a = residual[i];
+            cost -= std::abs(a);
+            if (i % w) cost -= std::abs(a - residual[i - 1]);
+            if (i % w + 1 < w) cost -= std::abs(a - residual[i + 1]);
+            if (i >= w) cost -= std::abs(a - residual[i - w]);
+            if (i + w < pixels.size()) cost -= std::abs(a - residual[i + w]);
+        }
+        std::sort(order.begin(), order.end());
+        for (auto [cost, cell] : order) {
+            if (free == counts.end() || cost == 0) break;
+            auto& tile = layout[address(cell)];
+            if (counts[tile] < 2) continue;
+            --counts[tile];
+            const auto slot = static_cast<std::uint8_t>(free - counts.begin());
+            std::copy_n(tiles.data() + tile * 64, 64, original.data() + slot * 64);
+            tile = slot;
+            free = std::find(free + 1, counts.end(), 0);
+        }
+    }
+    std::vector<std::vector<std::size_t>> users(counts.size());
+    for (std::size_t cell = 0; cell < initial_tone.size(); ++cell)
+        users[layout[address(cell)]].push_back(cell);
+
+    const auto initial = pixels;
+    // Compare a joint fit with two more conservative searches. Start
+    // each from the same post-merge tiles, never from a rejected sweep.
+    enum class Guard { shadows, local, strict };
+    for (auto guard : {Guard::shadows, Guard::local, Guard::strict}) {
+        auto trial = original;
+        pixels = initial;
+        auto tone = initial_tone;
+        // Light tone penalty for the joint fit, local 2x2 protection
+        // alone, or both 2x2 protection and a stronger tile penalty.
+        const int weight = guard == Guard::strict ? 8 : guard == Guard::local ? 0 : 2;
+        auto consider = [&] {
+            const auto error = detail_error(image, colors, frame);
+            if (!error.preserves(limit) || error.steps > limit.steps ||
+                error.edge_loss > limit.edge_loss ||
+                error.edge_mae - error.edge_loss > limit.edge_mae - limit.edge_loss ||
+                edge_returns(image, colors, frame) > returns ||
+                color_error(image, colors, frame) > rgb_limit)
+                return;
+            const auto score = score_indexed(ref, colors, pixels);
+            if (score > best + 0.001f) {
+                best = score;
+                tiles = trial;
+                map = layout;
+            }
+        };
+        auto origin = [w](std::size_t cell) {
+            return cell / (w / 8) * 8 * w + cell % (w / 8) * 8;
+        };
+        // Sum changes in incident step error, RGB and tile tone in
+        // 1/10000 byte units. A single lost stroke vetoes a change.
+        auto delta = [&](const auto& cells,
+                         std::size_t offset,
+                         std::uint8_t cur,
+                         std::uint8_t next) -> std::int64_t {
+            const auto shift = level[next] - level[cur];
+            std::int64_t cost = 0;
+            for (auto cell : cells) {
+                const auto i = origin(cell) + offset;
+                auto step = [&](std::size_t j) {
+                    const int s = target[i] - target[j];
+                    const int a = level[cur] - level[pixels[j]];
+                    const int b = a + shift;
+                    if (std::abs(s) >= 4 * 10000) {
+                        const int old = s > 0 ? a : -a, now = s > 0 ? b : -b;
+                        if ((old > 0 && now <= 0) || (old == 0 && now < 0)) return false;
+                        if (now > std::max(old, std::abs(s)) &&
+                            (guard == Guard::strict || std::max(target[i], target[j]) < 32 * 10000))
+                            return false;
+                    }
+                    cost += std::abs(b - s) - std::abs(a - s);
+                    return true;
+                };
+                if ((i % w && !step(i - 1)) || (i % w + 1 < w && !step(i + 1)) ||
+                    (i >= w && !step(i - w)) || (i + w < pixels.size() && !step(i + w))) {
+                    return 0;
+                }
+                auto error = [&](std::uint8_t k) {
+                    const auto d = image.image_s[i] - rgb[k];
+                    return std::abs(d.r) + std::abs(d.g) + std::abs(d.b);
+                };
+                const float rgb_delta = error(next) - error(cur);
+                if (guard != Guard::shadows) {
+                    // Positions within a tile are eight pixels apart.
+                    // No two occurrences can share a 2x2 box.
+                    const auto box = i - i % 2 - (i / w % 2) * w;
+                    int sum = 0;
+                    for (auto j : {box, box + 1, box + w, box + w + 1})
+                        sum += level[pixels[j]] - target[j];
+                    if (rgb_delta > 0 || std::abs(sum + shift) > std::abs(sum)) {
+                        return 0;
+                    }
+                }
+                cost += static_cast<int>(255 * 10000 * rgb_delta);
+                cost += weight * (std::abs(tone[cell] + shift) - std::abs(tone[cell]));
+            }
+            return cost;
+        };
+        // Same tile, same position. Apply a change everywhere or nowhere.
+        for (int sweep = 0; sweep < 2; ++sweep) {
+            bool changed = false;
+            for (std::size_t slot = 0; slot < trial.size(); ++slot) {
+                const auto& cells = users[slot / 64];
+                if (cells.empty()) continue;
+                const auto offset = slot % 64 / 8 * w + slot % 8;
+                const auto cur = trial[slot];
+                auto chosen = cur;
+                std::int64_t least = 0;
+                for (auto next : alts[cur]) {
+                    const auto cost = delta(cells, offset, cur, next);
+                    if (cost < least) {
+                        least = cost;
+                        chosen = next;
+                    }
+                }
+                if (chosen == cur) continue;
+                changed = true;
+                trial[slot] = chosen;
+                for (auto cell : cells) {
+                    pixels[origin(cell) + offset] = chosen;
+                    tone[cell] += level[chosen] - level[cur];
+                }
+            }
+            if (!changed) break;
+            consider();
+        }
+    }
+}
+
 palette::CgaPalette nearest_cga(const Image& source, std::uint8_t background) {
     using P = palette::CgaPalette;
     auto best = P::p1_high;
