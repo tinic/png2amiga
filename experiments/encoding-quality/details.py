@@ -27,7 +27,7 @@ def native(preview, height, width):
     return result
 
 
-def metrics(source, decoded):
+def metrics(source, decoded, baseline=None):
     """Errors in byte luma. Measure contrast in the source edge's direction."""
     if source.shape != decoded.shape:
         raise ValueError("Mismatched dimensions")
@@ -45,6 +45,16 @@ def metrics(source, decoded):
     low = ref < 32 * scale
     dark = np.concatenate([(low[:-1] & low[1:]).ravel(), (low[:, :-1] & low[:, 1:]).ravel()])
     directed = delta[edge] * np.sign(diff[edge])
+    outside = None
+    if baseline is not None:
+        if baseline.shape != source.shape:
+            raise ValueError("Mismatched baseline dimensions")
+        # Count each strong pair that got worse or crossed the target.
+        # A lower mean can hide a single lost stroke or new halo.
+        old = gradients(baseline @ weights)[edge] - diff[edge]
+        new = delta[edge]
+        outside = int(np.count_nonzero((new < np.minimum(old, 0)) |
+                                       (new > np.maximum(old, 0))))
 
     def mean(values):
         return round(float(values.mean()) / scale, 5) if values.size else None
@@ -83,7 +93,7 @@ def metrics(source, decoded):
                 gradient_mae=mean(abs(delta)), dark_pairs=int(dark.sum()),
                 dark_mae=mean(abs(delta[dark])), block_mae=tone(8),
                 rgb_mae=round(float(np.abs(source.astype(float) - decoded).mean()), 5),
-                tone2=tone(2), tone4=tone(4))
+                tone2=tone(2), tone4=tone(4), strong_steps_outside_interval=outside)
 
 
 def main():
@@ -135,6 +145,7 @@ def main():
                     label += "-" + args.chipset
                 if args.depth:
                     label += f"-d{args.depth}"
+                baseline = None
                 for key in ("baseline", "candidate"):
                     out = Path(tmp) / f"{key}.png"
                     result = encode(getattr(args, key).resolve(), input_png, out, flags)
@@ -145,7 +156,9 @@ def main():
                     row = dict(image=path.name, mode=mode, layout=args.layout, dither=args.dither,
                                chipset=args.chipset, depth=args.depth,
                                width=w, height=h, build=key, s2=result["s2"],
-                               **metrics(np.array(source), decoded))
+                               **metrics(np.array(source), decoded, baseline))
+                    if key == "baseline":
+                        baseline = decoded
                     if writer is None:
                         writer = csv.DictWriter(sys.stdout, fieldnames=row.keys(), lineterminator="\n")
                         writer.writeheader()

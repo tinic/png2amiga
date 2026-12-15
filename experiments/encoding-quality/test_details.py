@@ -76,6 +76,23 @@ class DetailTests(unittest.TestCase):
         self.assertEqual(m["excess"], 0)
         self.assertIsNone(m["edge_return"])
 
+    def test_individual_strong_steps(self):
+        # Two 20-level steps and a weak step. The average error falls,
+        # but the falling step crosses the target by one level.
+        ref = gray([[0, 20, 0, 10]])
+        old = gray([[0, 30, 5, 15]])
+        new = gray([[0, 20, 1, 30]])
+        for axis in (0, 1):
+            a, b, c = (x.swapaxes(axis, 0) for x in (ref, old, new))
+            key = "strong_steps_outside_interval"
+            self.assertIsNone(metrics(a, b)[key])
+            self.assertEqual(metrics(a, b, b)[key], 0)
+            self.assertEqual(metrics(a, a, b)[key], 0)
+            self.assertEqual(metrics(a, c, b)[key], 1)
+            self.assertEqual(metrics(a, b, a)[key], 2)
+        with self.assertRaises(ValueError):
+            metrics(ref, new, old[:, :-1])
+
     def test_both_sides_of_a_step(self):
         # The central edge is exact. After subtracting the source slopes
         # there is a four-level return on the left and two on the right.

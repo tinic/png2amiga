@@ -663,7 +663,7 @@ bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const Dot
     return changed;
 }
 
-enum class StrokeGuard { none, direction, shadow_contrast, strict };
+enum class StrokeGuard { none, direction, shadow_contrast, strict, edges };
 
 // Compare two complete diffusion patterns on the same hardware palette.
 // Keep small groups of dots together, since their mean can reproduce a
@@ -692,7 +692,8 @@ bool select_patches(const dither::PrecomputedImage& image,
     // The first large-palette pass guards shadow direction. With few
     // inks or the stricter contrast guard protect all tones, including
     // flat steps that could become reversed.
-    const bool all_tones = palette.size() <= 16 || guard == StrokeGuard::shadow_contrast;
+    const bool guard_shadows = guard == StrokeGuard::shadow_contrast || guard == StrokeGuard::edges;
+    const bool all_tones = palette.size() <= 16 || guard_shadows;
     // A neighbor outside this patch keeps its current index.
     auto loses_stroke = [&](std::size_t x, std::size_t y, std::size_t right, std::size_t bottom) {
         auto loses_step = [&](std::size_t i, std::size_t j, bool inside) {
@@ -704,10 +705,14 @@ bool select_patches(const dither::PrecomputedImage& image,
             const auto neighbor = inside ? other.indices[j] : frame.indices[j];
             const int before = sign * (lumas[frame.indices[i]] - lumas[frame.indices[j]]);
             const int after = sign * (lumas[other.indices[i]] - lumas[neighbor]);
+            // On a strong step only move contrast toward its source value.
+            // Crossing it can exchange lost contrast for a halo or vice versa.
+            if (guard == StrokeGuard::edges && std::abs(a - b) >= 20 * 10000)
+                return after < std::min(before, std::abs(a - b)) ||
+                       after > std::max(before, std::abs(a - b));
             // A coarse ink can turn a faint stroke into a bright dot
             // even when the direction is right.
-            if ((guard == StrokeGuard::strict ||
-                 (guard == StrokeGuard::shadow_contrast && std::max(a, b) < 32 * 10000)) &&
+            if ((guard == StrokeGuard::strict || (guard_shadows && std::max(a, b) < 32 * 10000)) &&
                 after > std::max(before, std::abs(a - b)))
                 return true;
             return (before > 0 && after <= 0) || (all_tones && before == 0 && after < 0);
@@ -1438,9 +1443,11 @@ void refine_regular(const Image& source,
         const bool directional = kind == Patches::directional;
         const bool nested = kind == Patches::nested || directional;
         if (search != RegularSearch::indexed && !(guarded_dots && nested)) return;
-        const auto guard = guarded_dots || directional ? StrokeGuard::shadow_contrast
-                           : nested                    ? StrokeGuard::direction
-                                                       : StrokeGuard::none;
+        const bool protect_edges = directional && colors.size() == 32;
+        const auto guard = protect_edges                 ? StrokeGuard::edges
+                           : guarded_dots || directional ? StrokeGuard::shadow_contrast
+                           : nested                      ? StrokeGuard::direction
+                                                         : StrokeGuard::none;
         const auto start = best;
         patch_limit = detail_error(precomputed, colors, output);
         if (match_color) return_limit = edge_returns(precomputed, colors, output);
@@ -1471,7 +1478,9 @@ void refine_regular(const Image& source,
         };
         const bool mono = colors.size() == 2;
         std::optional<DotImage> dots;
-        if (directional && !large && !mono) dots.emplace(precomputed, colors);
+        // The dot exchange and strict patch trials do not check both
+        // contrast limits on each step. Use only guarded patches at 32 colors.
+        if (directional && !large && !mono && !protect_edges) dots.emplace(precomputed, colors);
         auto compare = [&](float gain, Decision pick, bool reverse = false) {
             const auto other = diffuse(
                 precomputed, colors, settings, 0, mono ? 0.f : 1.f, reverse, gain, mono, pick);
@@ -1992,6 +2001,8 @@ void refine_regular(const Image& source,
         // tone, individual strokes and the colors of both dots locally.
         if (search == RegularSearch::indexed || to8) refine_dots(DotGuard::strokes);
         refine_detail();
+    } else if (n == 32 && search == RegularSearch::indexed) {
+        refine_patches(Patches::directional);
     }
 }
 }  // namespace png2amiga::palette_pairs
