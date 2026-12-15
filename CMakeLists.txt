@@ -3055,6 +3055,10 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/asterix.png --out out.iff --score-min 79.12
             -- --mode lores --depth 5 --best --crop 720,496,96,64 --no-scale)
+    add_test(NAME msx2-indexed-detail
+        COMMAND ${PNG2AMIGA_PYTHON} -B
+            ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_msx2.py
+            $<TARGET_FILE:png2amiga> $<TARGET_FILE:api_pipeline_smoke>)
     add_test(NAME cga-320-replay
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_cga.py

@@ -4508,3 +4508,228 @@ errors in byte luma.
   pixel separately from the interior. Replay both paths. Include
   plain and Sliced HAM6/8 controls, with HAM6 Strips replay to
   the next SET. Verify both live comparison URLs after publication.
+
+## 2026-12-14 · MSX2 programmable palettes
+
+Start at 9010b0ff. The preceding wrapper finished with a verified
+push and web manifest. Inspected msx::encode. Screens 5 and 7
+use 16 RGB333 entries and Screen 6 has four. They run a guarded
+palette and diffusion search but skip the final indexed dot moves.
+Compare the moves against the finished fit and check local tone
+separately at two scales. Use native 212-line inputs, decode the
+BLOAD files and check the palette and packed indices. Screen 2
+has attribute cells and Screen 8 a fixed palette. Keep both as
+controls.
+
+### Development trials
+
+Use the full-height native center crops of Asterix, chuck29 and
+fantasy, and tile digits from detail_fixture.py, ramps and space3
+from the upper left, cropping the last repetitions. Run all six
+on each screen with Floyd–Steinberg. Score decoded RGB bytes with
+the starting Release CLI and --score-vs. Reuse the same sources,
+settings and baseline exports for all three trials.
+
+- Try single dots from other phases, then pairs in the same
+  8×8 tile. The 18-image mean rose 0.479 S2, with 17 wins and a
+  tie. Strong-edge MAE fell 0.562 and one-pixel return fell 0.147.
+  Absolute error of the mean luma of aligned 2×2 boxes rose on
+  11 cases, by 0.074 on average across all 18. Screen 6 ramps
+  rose by 0.342 despite better 4×4 and 8×8 means.
+- First select patches of side 1, 2 or 4 and recheck their
+  combined effect at side 8. Then try the dot moves. Mean gain
+  +1.369 S2, 18 wins. The 2×2 error fell 0.058 overall but rose
+  on five. Of 223,023 axial steps with both endpoints below 32
+  and contrast at least four, 10,162 increased their positive
+  overshoot. On Screen 5 dark verticals the mean signed contrast
+  went from 10.34 to 16.84 against a 5.56 target. Reject.
+- Check dark overshoot in both patch passes, using the same
+  signed limit as for individual dots. For each proposed dot
+  change also require nonincreasing summed absolute error in the
+  affected aligned 2×2 means. A pair in one box cancels. This
+  retained +1.329 S2 and all 18 wins. Mean 2×2 error fell 0.169
+  and improved on every case. No dark step increased its positive
+  overshoot. Screen 5 dark vertical contrast finished at 10.70.
+  Compared with the preceding trial this gives up some recovery
+  of missing dark strokes. Correct directions rose by 756 instead
+  of 9,336. Reversals fell by 2,384 instead of 4,991.
+
+### Implementation
+
+Use a separate MSX2 search option so the guarded EGA, Atari,
+VGA and GBA paths keep their existing decisions. Start after
+the channel fit and freeze the RGB333 registers. Reuse the
+indexed nested selection and dot search with the two checks
+above. Compare against the original guarded fit as well as
+the beginning of each local search. A new candidate must gain
+more than 0.001 S2. Keep the existing limits on edge, shadow,
+block, all-step and return errors and the 0.1 byte allowance
+on loss. The dot pass also limits RGB error. The earlier patch
+pass includes color in its objective without that hard limit.
+
+The alternate patterns retain the requested kernel, serpentine
+setting, strength multiplier and receiving clamp. This applies
+to positive strength and clamp with Floyd–Steinberg, Atkinson,
+Sierra Lite, Stucki or Jarvis. Inspection of api::encode_state
+and the CLI bridge found a single shared MSX encoder. Its palette
+restrictions, packing and screen dimensions are unchanged.
+
+### Measured quality and hardware replay
+
+[36 native comparisons](msx2-detail.csv) use 256×212 on Screen 5
+and 512×212 on Screens 6 and 7 with --no-scale. Add shooter and
+macaw center crops to the six development inputs. For each mode
+also test digits with Atkinson, Asterix with Sierra Lite, chuck29
+with Stucki and space3 with Jarvis. The 18 extra cases gained
+0.813 S2 on average. The 18 final development exports matched
+the retained trial byte for byte.
+
+Replayed all 72 CLI BLOAD exports. Checked the header, palette
+bits and high bit pair or nibble first. The two-byte registers
+matched the starting files for all 36 pairs. Verified the native
+PNGs and recalculated the detail columns with the saved source.
+The CLI scores the hardware levels as fractions of seven. The
+decoded scores below use nearest RGB bytes on both sides via
+--score-vs. Both score columns are in the CSV. Means include
+ties. Errors use byte luma. Strong steps have magnitude at least
+20, dark steps have both ends below 32 and all 36 crops contain
+at least 1,056 such pairs. Return measures the swing back on a
+nearly flat flank, which also includes dither noise.
+
+| Screen | Wins / cases | ΔS2 | Edge MAE | Loss | Excess | Dark | Return | 2×2 tone | 4×4 tone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5 | 12 / 12 | +1.078 | −0.491 | −0.349 | −0.142 | −0.444 | −0.388 | −0.149 | −0.102 |
+| 6 | 11 / 12 | +0.543 | −0.125 | −0.320 | +0.195 | −0.472 | −0.287 | −0.141 | −0.136 |
+| 7 | 12 / 12 | +1.593 | −1.049 | −0.927 | −0.123 | −1.045 | −0.312 | −0.212 | −0.188 |
+| All | 35 / 36 | +1.071 | −0.555 | −0.532 | −0.023 | −0.654 | −0.329 | −0.167 | −0.142 |
+
+- No loss at either score precision. Screen 6 macaw was byte
+  identical. Excluding all three ramps the mean gain was +0.899.
+  Screen 7 ramps gained 5.35 and strong step loss fell from 36.17
+  to 28.88. On Screen 6 ramps strong steps stayed at 20.22 MAE.
+  Complete 8×8 tone error fell by 0.227 overall and all-step
+  error by 0.764. None of the three disjoint box means worsened
+  at frame level. Individual boxes can still worsen.
+- Of 3,228,523 steps of at least four levels, correct directions
+  rose from 1,640,418 to 1,712,000 and reversals fell from 133,917
+  to 98,698. No correct direction was lost. Of 431,266 dark steps
+  at this threshold, correct rose from 200,118 to 201,726 and
+  reversals fell from 21,205 to 17,543 with no increased positive
+  overshoot. Correct strong steps rose from 737,899 to 749,551.
+- Excess rose on 12 images, most on Screen 6 Atkinson digits
+  (13.74 → 14.21), where loss fell from 16.55 to 15.78. RGB
+  MAE rose on 13 by up to 0.221 on Screen 7 Sierra Lite Asterix,
+  falling by 0.009 overall. Screen 6 FS digits improved in the
+  original 224×144 region (22.30 → 21.53 digit error, horizontal
+  24.07 → 22.78). Checker error rose from 22.68 to 22.79 and
+  dark horizontals still had zero correct directions.
+- [12 full frames](msx2.csv) use default geometry and diffusion.
+  Reused the matching MSX2 candidate scores in channels.csv.
+  All 12 CLI scores rose, by 1.011 on average. Screen 7 space3
+  rose from 9.63 to 11.98. No crop metrics inferred for these.
+  Saved sources, .scN files and native previews locally under
+  `build/encoding-quality/9010b0ff-msx` with base and final labels.
+
+### Rejected palette trial
+
+Inspected the native digits and Asterix images. The dark band
+of the Screen 6 FS fixture still looks purple. Its two inks are
+(36,0,36) and (109,73,109). The mean channel range of neutral 4×4
+boxes remains 36. On Screens 5 and 7 the same measure fell from
+23.92 to 23.86 and 25.41 to 25.33 respectively.
+
+With the dot patterns frozen, find the most common ink on source
+pixels below 32 in all channels with channel range at most four.
+Require at least 100 pixels and a non-neutral winning ink. Compare
+its nearest neutral to the mean source luma on that subset, the
+next brighter neutral and single-channel steps toward the first
+neutral. Skip occupied colors. Tested 19 distinct changes on
+eight native frames. Only two raised decoded S2. Both were on
+Screen 6 digits. Changing (36,0,36) to neutral 36 improved S2
+from −30.36 to −26.74 but raised 8×8 tone error 3.25 → 10.13.
+Changing it to (36,0,0) scored −24.03 but worsened edge, dark,
+tone and return error. Do not keep either. On Screen 5 digits
+neutral 36 lost 17.46 S2.
+
+### Cost, compatibility and release checks
+
+- Alternated baseline and trial order on FS digits and Asterix
+  in each screen. Verified the twelve .scN exports against the
+  scored files. Mean child CPU time for one native encode rose
+  2.103 → 3.482 seconds (+66%), median 1.734 → 2.818. These
+  runs overlapped compilation. The search adds eight diffusion
+  patterns for nested comparison and eight more for the dots.
+  Aligned box checks read at most eight residuals per proposal.
+- Replayed Asterix separately on all three screens with Atkinson,
+  strength 0.67 and clamp 0.055. All three matched native API
+  pixels. Screen 2 and Screen 8 exports were unchanged, as were
+  Screens 5–7 with none, Bayer 4×4, opt-checker, Gilbert, zero
+  strength or zero clamp. All 14 analytical tests passed.
+- Reused all Makena shootout results. No MSX rows. Checked 35
+  rows in descending S2 order, all 13 CSV matches, the 22
+  unchanged external rows and both comparisons in the root
+  README. The existing HAM6 Strips results with Atkinson at
+  width 320 and default swaps remain 79.25 → 79.67 on fantasy.jpg
+  and 66.99 → 67.22 on photo.jpg from 360bb4af to abe87528.
+- Verified both local comparison asset digests including both
+  WASM modules and checked their manifests against 9010b0ff
+  and d48132c5. The sandbox blocked HTTP on loopback ports
+  4173 and 4174 and the approval request failed. Live URL
+  checks remain pending. The wrapper rebuilds and tests both
+  WASM variants and the production bundle, checks the manifest,
+  pushes the two commits and updates the local previews after
+  this handoff.
+- Smoke coverage used all 135 survey.py cases and the opaque
+  224×144 Asterix crop with check_api_equiv in one Python process.
+  All CLI/API comparisons passed, including non-Amiga, AGA, HAM6/8,
+  Sliced and Strips. Ninja recovered incomplete dependency data and
+  rebuilt Release. For the survey and quality work, compiled and
+  linked the final changes with the Release compile and link commands.
+  Compared all twelve file-backed Mach-O sections in each executable
+  with the completed CMake build. Only one build-number digit in the
+  version string differed, 1374 → 1378. GCC 16 compiled the indexed
+  search and both Emscripten Release configurations compiled the
+  two affected translation units in the test directory. The combined
+  object files grew by 2,104 bytes per flavor before linking.
+- The new msx2-indexed-detail CTest compares BLOAD pixels with
+  the API and checks dark verticals, lettering, horizontal strokes,
+  edge return, ramp loss and aligned 2×2 tone. Confirmed the starting
+  CLI/API pair fails the Screen 5 detail check. Mixing the old CLI
+  with the new API also fails the pixel equality check. Separately
+  checked that the decoder rejects missing or incorrect headers
+  and high palette bits.
+- All 27 selected CTests passed on the rebuilt Release binaries.
+  Export replay included MSX, CGA 320, Lores and Hires, OCS
+  Sliced, AGA at 64, 128 and 256 colors, plain and Sliced
+  HAM6/8, Lores Strips depths 1–4, EHB Strips and HAM6 Strips.
+  The regular indexed channel detail test also passed. No new
+  measured quality claim outside MSX2 Screens 5–7.
+
+### Next experiments
+
+- Return to regular Amiga. On four and eight colors compare the
+  two darkest unlocked registers jointly. Use the per-channel
+  residual of neutral 4×4 source blocks to choose opposing red
+  and blue steps and reject pairs that cannot hold the mean
+  luma at the current dot counts. Test the retained 2×2 box
+  rule as an independent candidate on the 13 earlier full-frame
+  ties and on Hires 16. Keep the current winner eligible. For
+  32-color ramps measure the actual step on each side of the
+  boundary. On AGA macaw at 64–256 try spending a spare slot
+  on a shadow pair with opposite chroma errors.
+- For MSX2 and STF Medium try fitting complementary inks in
+  RGB333 before diffusion. On the Screen 6 fixture two inks with
+  equal purple bias cannot represent any gray between them.
+  Try trading a low-use middle ink for black alongside a neutral
+  36. Measure both tone and cast. For the excess on Screen 6
+  Atkinson digits first cap growth in positive overshoot on
+  strong steps when the source flank is nearly flat. Check
+  that the improvement in lost contrast survives.
+- Inspected refine_sliced_pixels and diffuse_strips. Both compare
+  whole phases. For Sliced Lores Asterix and Strips EHB space3,
+  try a mask of 2×2 blocks selecting between those two rendered
+  phases at the same coordinates. Compute signed residuals from
+  the actual displayed colors, since the same index can change
+  color within the block. Check the edges crossing the mask,
+  repack and replay. Keep the HAM tests as controls. Recheck
+  live comparison URLs after the wrapper refresh.

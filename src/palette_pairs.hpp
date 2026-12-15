@@ -78,7 +78,7 @@ inline bool regular_diffusion(const dither::Settings& settings) {
             method == M::stucki || method == M::jarvis);
 }
 
-enum class RegularSearch { indexed, ehb, guarded, fixed_pattern };
+enum class RegularSearch { indexed, ehb, guarded, fixed_pattern, msx2 };
 
 // CGA 320 uses fixed hardware slots. Keep the nearest-color choice
 // as the starting point for the automatic diffusion search.

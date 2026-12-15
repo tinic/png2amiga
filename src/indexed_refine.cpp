@@ -447,7 +447,8 @@ struct DotImage {
 
 // Exchange dots within an 8x8 tile, or take one dot from another
 // diffusion phase at distance zero. Only the latter can shift tile tone.
-bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const DotSearch& search) {
+bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const DotSearch& search,
+                   bool protect_blocks) {
     const auto [axis, side, distance, min_contrast, phase] = search;
     const auto& [image, source, inks, rgb] = input;
     auto& dots = frame.indices;
@@ -532,6 +533,25 @@ bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const Dot
         if (!check(i, j, inks[next]) || (!single && !check(j, i, inks[dots[i]])) || edges > 0 ||
             steps > 0)
             return;
+        if (protect_blocks) {
+            // An improvement over overlapping windows can still spoil a
+            // repeated 2x2 pattern. Compare the affected aligned boxes too.
+            // The one-pixel margin guarantees both boxes are complete.
+            auto box = [w](std::size_t p) { return p - (p % w) % 2 - ((p / w) % 2) * w; };
+            auto sum = [&](std::size_t p) {
+                int total = 0;
+                for (auto t : {p, p + 1, p + w, p + w + 1})
+                    total += inks[dots[t]] - source[t];
+                return total;
+            };
+            // A swap inside one box leaves its mean unchanged.
+            if (single || box(i) != box(j)) {
+                const int a = sum(box(i)), b = single ? 0 : sum(box(j));
+                if (std::abs(a - gap) + (single ? 0 : std::abs(b + gap)) >
+                    std::abs(a) + std::abs(b))
+                    return;
+            }
+        }
         if (!single) {
             // Shared boxes cancel. Each dot belongs to side * distance
             // unshared boxes. Divide the squared error change by 2 * gap.
@@ -563,6 +583,8 @@ bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const Dot
     return changed;
 }
 
+enum class StrokeGuard { none, direction, shadow_contrast };
+
 // Compare two complete diffusion patterns on the same hardware palette.
 // Keep small groups of dots together, since their mean can reproduce a
 // shade that no individual dot can. Never increase a patch's tone error.
@@ -575,7 +597,8 @@ bool select_patches(const dither::PrecomputedImage& image,
                     const dither::DitherResult& other,
                     std::size_t side,
                     bool favor_steps,
-                    bool protect_strokes = false) {
+                    StrokeGuard guard = StrokeGuard::none) {
+    const bool protect_strokes = guard != StrokeGuard::none;
     std::array<float, 256> levels;
     std::array<int, 256> lumas;
     std::array<Color3f, 256> rgb;
@@ -601,6 +624,11 @@ bool select_patches(const dither::PrecomputedImage& image,
             const auto neighbor = inside ? other.indices[j] : frame.indices[j];
             const int before = sign * (lumas[frame.indices[i]] - lumas[frame.indices[j]]);
             const int after = sign * (lumas[other.indices[i]] - lumas[neighbor]);
+            // On RGB333 a single channel step can turn a faint shadow
+            // stroke into a bright dot even when the direction is right.
+            if (guard == StrokeGuard::shadow_contrast && std::max(a, b) < 32 * 10000 &&
+                after > std::max(before, std::abs(a - b)))
+                return true;
             return (before > 0 && after <= 0) || (small && before == 0 && after < 0);
         };
         for (auto row = y; row < bottom; ++row) {
@@ -867,10 +895,12 @@ palette::CgaPalette refine_cga(const Image& source,
                     if (chosen != variant) return;
                     for (std::size_t side : {1u, 2u, 4u}) {
                         auto local = output;
-                        if (!select_patches<true>(image, pal, local, phase, side, true, true))
+                        if (!select_patches<true>(image, pal, local, phase, side, true,
+                                                  StrokeGuard::direction))
                             continue;
                         auto trial = output;
-                        if (select_patches<true>(image, pal, trial, local, 8, true, true))
+                        if (select_patches<true>(image, pal, trial, local, 8, true,
+                                                 StrokeGuard::direction))
                             consider(trial);
                     }
                 };
@@ -985,7 +1015,8 @@ void refine_regular(const Image& source,
                     const Grid& grid,
                     RegularSearch search) {
     const bool ehb = search == RegularSearch::ehb;
-    const bool guard_all = search == RegularSearch::guarded;
+    const bool msx2 = search == RegularSearch::msx2;
+    const bool guard_all = search == RegularSearch::guarded || msx2;
     const bool fixed = search == RegularSearch::fixed_pattern;
     if (source.width() < 8 || source.height() < 8 || colors.size() < 2 ||
         (ehb ? colors.size() != 64 : colors.size() > 256) ||
@@ -1048,7 +1079,9 @@ void refine_regular(const Image& source,
     auto refine_patches = [&](Patches kind) {
         const bool match_color = kind != Patches::luma;
         const bool nested = kind == Patches::nested;
-        if (search != RegularSearch::indexed) return;
+        if (search != RegularSearch::indexed && !(msx2 && nested)) return;
+        const auto guard = msx2 ? StrokeGuard::shadow_contrast
+                                : nested ? StrokeGuard::direction : StrokeGuard::none;
         const auto start = best;
         patch_limit = detail_error(precomputed, colors, output);
         if (match_color) return_limit = edge_returns(precomputed, colors, output);
@@ -1058,7 +1091,7 @@ void refine_regular(const Image& source,
                 auto trial = output;
                 bool changed = match_color
                                    ? select_patches<true>(
-                                         precomputed, colors, trial, other, side, true, nested)
+                                         precomputed, colors, trial, other, side, true, guard)
                                    : select_patches<false>(
                                          precomputed, colors, trial, other, side, favor_steps);
                 if (!changed) continue;
@@ -1079,7 +1112,7 @@ void refine_regular(const Image& source,
                 // 8x8 tile so small biases cannot accumulate across the tile.
                 for (std::size_t side : {1u, 2u, 4u}) {
                     auto local = output;
-                    if (select_patches<true>(precomputed, colors, local, other, side, true, nested))
+                    if (select_patches<true>(precomputed, colors, local, other, side, true, guard))
                         compare_size(local, 8);
                 }
                 return;
@@ -1104,7 +1137,7 @@ void refine_regular(const Image& source,
     };
 
     auto refine_dots = [&] {
-        if (search != RegularSearch::indexed) return;
+        if (search != RegularSearch::indexed && !msx2) return;
         const auto start = best;
         const bool mono = colors.size() == 2;
         const DotImage input(precomputed, colors);
@@ -1117,7 +1150,7 @@ void refine_regular(const Image& source,
         auto attempt = [&](DotSearch options, int passes = 1) {
             auto trial = mono ? original : output;
             for (int pass = 0; pass < passes; ++pass) {
-                if (!exchange_dots(input, trial, options)) break;
+                if (!exchange_dots(input, trial, options, msx2)) break;
                 const auto error = detail_error(precomputed, colors, trial);
                 if (error.preserves(*patch_limit) && preserves_steps(error) &&
                     preserves_returns(trial) &&

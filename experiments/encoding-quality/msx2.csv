@@ -1,0 +1,13 @@
+flags,image,baseline_s2,candidate_s2,gain
+--mode msx2-screen5,examples/asterix.png,53.99,54.89,0.9
+--mode msx2-screen5,examples/fantasy.png,37.9,38.3,0.4
+--mode msx2-screen5,examples/shooter.png,26.24,28.26,2.02
+--mode msx2-screen5,examples/space3.png,31.14,32.46,1.32
+--mode msx2-screen6,examples/asterix.png,-31.37,-31.15,0.22
+--mode msx2-screen6,examples/fantasy.png,-33.15,-32.89,0.26
+--mode msx2-screen6,examples/shooter.png,-40.65,-39.46,1.19
+--mode msx2-screen6,examples/space3.png,-48.5,-46.95,1.55
+--mode msx2-screen7,examples/asterix.png,51.23,51.56,0.33
+--mode msx2-screen7,examples/fantasy.png,32.69,33.32,0.63
+--mode msx2-screen7,examples/shooter.png,20.05,21.01,0.96
+--mode msx2-screen7,examples/space3.png,9.63,11.98,2.35
