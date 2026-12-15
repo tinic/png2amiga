@@ -1,5 +1,7 @@
 #include "palette_pairs.hpp"
 #include "cell_scan.hpp"
+#include "quantize.hpp"
+#include "palette_locks.hpp"
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -1525,6 +1527,112 @@ void refine_two_inks(const Image& source,
             output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
                                                                       colors[output.indices[i]]);
     }
+}
+
+// Keep the ordinary fit as a fallback. Screen alternative starting palettes
+// with one actual dither, then pay for joint spatial fitting only once more,
+// and only for a promising seed.
+void fit_plain(const Image& source,
+               Palette& palette,
+               dither::DitherResult& output,
+               const dither::Settings& settings,
+               const std::vector<bool>& locked,
+               amiga::Chipset chipset,
+               amiga::Mode mode,
+               int diversity,
+               int iterations) {
+    const auto grid = grid_for(chipset, mode);
+    auto finish = [&](std::vector<Color3f>& colors, dither::DitherResult& frame) {
+        joint_refit(
+            source,
+            colors,
+            frame,
+            locked,
+            grid,
+            false,
+            [&](const std::vector<Color3f>& p) { return dither::apply(source, p, settings); },
+            true);
+        refine(source, colors, frame, settings, locked, grid);
+        finish_plain(source, colors, frame, settings, locked, chipset, mode);
+    };
+    const auto n = palette.size();
+    const auto fixed = static_cast<std::size_t>(std::count(locked.begin(), locked.end(), true));
+    if (iterations <= 0 || !regular_diffusion(settings) || n < 4 || n > 64 || fixed + 1 >= n ||
+        !amiga::is_amiga(mode) || source.width() < 8 || source.height() < 8) {
+        finish(palette.colors, output);
+        return;
+    }
+
+    // OCS rounds centroids to 12 bits in the preview. Score that result
+    // without modifying the fallback palette or any locked entries.
+    auto displayed = [&](std::vector<Color3f> colors) {
+        if (chipset != amiga::Chipset::aga)
+            for (std::size_t i = 0; i < colors.size(); ++i)
+                if (i >= locked.size() || !locked[i]) colors[i] = grid.snap(colors[i]);
+        return colors;
+    };
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), source.width(), source.height());
+    const auto initial = score_indexed(ref, displayed(palette.colors), output.indices);
+    finish(palette.colors, output);
+    const auto original = displayed(palette.colors);
+    const auto baseline = score_indexed(ref, original, output.indices);
+    // Compare seeds before spatial fitting. Allow close challengers when
+    // the ordinary fit gains little, but cap the deficit on difficult images.
+    auto rank = std::clamp(initial, baseline - 6.f, baseline - 2.f);
+    Palette contender;
+    dither::DitherResult frame;
+    const auto primary = quantize::resolve_algorithm(mode, chipset, "");
+    const bool black = !locked.empty() && locked[0] && palette.colors[0] == Color3f{};
+    for (auto algo : {quantize::Algorithm::median_cut, quantize::Algorithm::pnn}) {
+        if (algo == primary) continue;
+        const auto name = quantize::name_of(algo);
+        auto seed = palette_locks::two_pass_quantize(
+            [&](std::size_t k) {
+                return quantize::plain_palette(
+                    source, k, mode, chipset, name, diversity, quantize::kPnnBins);
+            },
+            n - fixed,
+            n - fixed + (black ? 1u : 0u),
+            black);
+        if (!seed) continue;
+        Palette pal{std::string(name), palette.colors};
+        palette_locks::fill_unlocked_slots(pal.colors, locked, seed->colors);
+        auto revised = quantize::refine_with_dither(
+            source, pal, settings, chipset, mode, static_cast<std::size_t>(iterations), locked);
+        if (!revised) continue;
+        auto colors = displayed(std::move(revised->colors));
+        if (colors == original) continue;
+        auto dots = dither::apply(source, colors, settings);
+        const auto score = score_indexed(ref, colors, dots.indices);
+        if (score > rank + 0.001f) {
+            rank = score;
+            contender = {std::move(pal.name), std::move(colors)};
+            frame = std::move(dots);
+        }
+    }
+    if (contender.colors.empty()) return;
+    finish(contender.colors, frame);
+    const auto candidate = displayed(contender.colors);
+    if (!(score_indexed(ref, candidate, frame.indices) > baseline + 0.001f)) return;
+
+    // Large palette changes can gain S2 by smoothing out strokes. Limit
+    // lost contrast and edge error in byte luma, plus the change in local
+    // differences across the full image and within shadows.
+    dither::PrecomputedImage image;
+    image.build(source);
+    const auto before = detail_error(image, original, output);
+    const auto after = detail_error(image, candidate, frame);
+    if (after.edge_mae > before.edge_mae + 0.5f || after.edge_loss > before.edge_loss + 0.25f ||
+        after.steps > before.steps + before.steps / 10 ||
+        after.dark > before.dark + before.dark / 5)
+        return;
+    // Also limit false edges beside a sharp transition.
+    const auto returns = edge_returns(image, original, output);
+    if (edge_returns(image, candidate, frame) > returns + returns / 10) return;
+    palette.name = std::move(contender.name);
+    palette.colors = std::move(contender.colors);
+    output = std::move(frame);
 }
 
 void refine_regular(const Image& source,

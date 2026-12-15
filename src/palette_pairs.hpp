@@ -164,6 +164,16 @@ inline Grid grid_for(amiga::Chipset chipset, amiga::Mode mode = amiga::Mode::lor
     if (amiga::is_ega(mode)) return kEga;
     return chipset == amiga::Chipset::aga ? kAga : kOcs;
 }
+void fit_plain(const Image& source,
+               Palette& palette,
+               dither::DitherResult& output,
+               const dither::Settings& settings,
+               const std::vector<bool>& locked,
+               amiga::Chipset chipset,
+               amiga::Mode mode,
+               int diversity,
+               int iterations);
+
 // Both the native CLI and API finish the same automatic palette here.
 inline void finish_plain(const Image& source,
                          std::vector<Color3f>& colors,

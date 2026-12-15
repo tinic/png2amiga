@@ -260,17 +260,9 @@ namespace {
 // ===========================================================================
 // OCS brute-force quantizer
 //
-// Since OCS only has 4096 possible colors (12-bit, 4 bits/channel),
-// we can find the optimal N-color palette by:
-//
-// 1. Build a histogram: map every pixel to its nearest OCS color.
-// 2. Weighted median-cut on the histogram to get initial N colors.
-// 3. K-means refinement: for each cluster, brute-force search all 4096
-//    OCS colors to find the one minimizing total perceptual error.
-//    Each cluster is refined independently → parallelizable.
-//
-// This produces genuinely optimal OCS palettes, avoiding the lossy
-// "median-cut in continuous space, then snap to 12-bit" approach.
+// Build a histogram on the 12-bit grid. At each step exhaustively search
+// the 4096 codes for the largest reduction in weighted error. Each greedy
+// choice is exact for the current palette, with no global optimality guarantee.
 // ===========================================================================
 
 // Precomputed OCS color tables (computed once, shared across calls)

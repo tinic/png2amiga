@@ -6948,3 +6948,77 @@ against 06192725, independently of the HAM strips speed branch.
 | Game Gear Mode 4 | 120 | 154 | 0.00 |
 | CPC Mode 2 | 220 | 223 | 4.12 |
 | MSX2 Screen 8 | 82 | 119 | 0.44 |
+
+## 2026-12-15 · Adaptive palette selection
+
+The OCS histogram search makes a greedy choice for each new pen. A different
+starting palette can still produce a better pattern after error diffusion.
+Keep the ordinary result, then try median cut and PNN, skipping the current
+algorithm. Refine each seed, dither it, and score the displayed pixels at
+hardware precision. Use the initial score of the original seed as the
+screening threshold, clamped between two and six S2 points below its
+finished score. This lets a promising seed through when the original
+also gained several points during spatial fitting. Only the best passing
+alternative gets the full joint palette and spatial fit. The finished
+candidate must improve S2 over the finished original by more than 0.001.
+
+An early version gained S2 on the channel fixture while losing stroke
+contrast. The acceptance test now limits increases in mean strong-edge
+error to 0.5 luma levels and lost contrast to 0.25. It also limits increases
+in neighboring-pixel error and the false edge on the flat side of a step
+to 10%, and shadow step error to 20%. The original palette and indices
+remain available together until the final decision.
+
+This applies to automatic Amiga lores and hires palettes with 4–64 colors,
+including interlaced modes, on opaque inputs with diffusion and refinement
+enabled. Explicit quantizers, reserved pens, dual playfields, tile mode,
+range matching and supplied palettes bypass the extra search. The search
+respects locked colors and runs before index pinning. Best includes the
+ordinary fit without repeating this search for every restart.
+
+### Native comparison
+
+Against c62561a5 on Apple Clang Release, 160×112 pixels, default diffusion.
+The following numbers include ties. Time is the median of per-image ratios
+from a paired sweep, alternating which executable ran first. The machine
+was also building and testing the encoder, so times are approximate.
+
+| Palette | Improved | Tied | Lower | Mean S2 gain | Largest gain | Time ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| OCS 4 | 1 | 15 | 0 | 0.09 | 1.48 | 1.08 |
+| OCS 8 | 2 | 14 | 0 | 0.29 | 2.96 | 1.68 |
+| OCS 16 | 5 | 11 | 0 | 1.21 | 8.82 | 1.81 |
+| OCS 32 | 5 | 11 | 0 | 1.41 | 6.58 | 1.81 |
+| AGA 64 | 2 | 14 | 0 | 0.14 | 2.08 | 1.19 |
+
+Across 80 cases the mean gain was 0.63 S2. The median time ratio was
+1.25 and the total wall time ratio was 1.38.
+
+Reproduce a row from the repository root with a baseline executable in
+`$BASE`. Use depths 2–5 for OCS and add `--chipset aga` for depth 6.
+
+```sh
+python3 experiments/encoding-quality/bench.py "$BASE" build/png2amiga \
+  --inputs examples/{maui.jpg,asterix.png,fantasy.png,ramps.png,macaw.jpg,brick.png,grungy.png,shooter.png,makena.jpg,jungle.webp,photo.jpg,space3.png,chuck29.png,lovers.jpg,electrichues02.jpg,3macao.jpg} \
+  --out build/quantization.json --flags --mode lores --width 160 --height 112 --depth 4
+ctest --test-dir build --output-on-failure -R 'adaptive-quantization|indexed-(channel|refill)-detail'
+```
+
+A further 24 OCS comparisons at 320×224 gave five gains, 19 ties and no
+lower scores, averaging +0.56 S2. The largest gain was +5.23 on
+`lovers.jpg` at 32 colors. A fixed two-point cutoff missed all five
+wins. The median time ratio was 1.24 and the total wall time ratio was
+1.48. These cases informed the final cutoff, so this is a development
+benchmark. To repeat it, use the command above with the larger dimensions
+and these files from `examples/`.
+
+| Depth | Inputs |
+| --- | --- |
+| 3 | asterix.png |
+| 4 | makena.jpg, grungy.png, electrichues02.jpg, macaw.jpg, 3macao.jpg, photo.jpg |
+| 5 | lovers.jpg, brick.png, maui.jpg, jungle.webp, space3.png |
+| 4 and 5 | chuck31.png, fromthe.png, fantasy1.png, logo.png, batch/chuck05.png, fantasy2.png |
+
+Separate HAM6 trials adjusted held channel values along their scanline
+runs. The gains were too infrequent to justify the added work. This
+change leaves HAM and EHB palette selection alone.

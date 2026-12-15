@@ -272,6 +272,16 @@ tries sending less error across sharp brightness changes. It rejects
 these additional candidates if average contrast error on strong edges
 increases by more than 0.05 on a 0–255 brightness scale.
 
+With these diffusion methods, `--quantizer auto` also compares starting
+palettes for 4–64 colors on opaque Amiga Lores and Hires images. It tries
+median cut and PNN alongside the chipset default, then refits at most one
+alternative. The alternative must improve the displayed score and pass
+checks on edge contrast, shadows and local detail. A second fit can nearly
+double encoding time. To keep the previous single starting palette on OCS,
+use `--quantizer ocs-bruteforce`. An explicit quantizer, `--refine 0`, a
+supplied palette, reserved slots, range matching, seamless tiling or dual
+playfield mode skips this comparison. Locked colors stay in place.
+
 For black and white it also tries shifting the threshold according to
 local contrast and alternating its position between neighboring pixels.
 This can make a checker pattern more visible in midtones. The encoder

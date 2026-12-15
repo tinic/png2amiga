@@ -22,7 +22,7 @@ namespace png2amiga::quantize {
 
 enum class Algorithm : unsigned char {
     median_cut,      // Median-cut: fast, good general quality
-    ocs_bruteforce,  // OCS: histogram + k-means over all 4096 OCS colors
+    ocs_bruteforce,  // OCS: greedy search over all 4096 OCS colors
     pnn,             // Pairwise Nearest Neighbor (agglomerative, OKLab)
     gpu_restart,     // Lloyd k-means in OKLab + parallel restarts on Apple
                      // GPU. Wins over median_cut by mean ΔS2 ~+3 across
@@ -63,7 +63,7 @@ Algorithm resolve_algorithm(amiga::Mode mode,
                             std::string_view user_choice) noexcept;
 
 // ---------------------------------------------------------------------------
-// Generate an optimal N-color palette from an image.
+// Generate an N-color palette from an image.
 //
 // image:     input image (linear RGB)
 // max_colors: maximum number of colors in the palette (2-256)
@@ -113,6 +113,24 @@ Palette pnn_quantize(std::span<const Color3f> colors,
                      bool snap_to_ocs = false,
                      int bins = kPnnBins);
 
+// Explicit PNN uses discrete representatives on OCS. An automatic PNN
+// selection uses the standard continuous-space path.
+inline Result<Palette> plain_palette(const Image& image,
+                                     std::size_t count,
+                                     amiga::Mode mode,
+                                     amiga::Chipset chipset,
+                                     std::string_view choice,
+                                     int diversity,
+                                     int bins) {
+    if (choice == "pnn")
+        return pnn_quantize(image.pixels(),
+                            count,
+                            diversity,
+                            chipset != amiga::Chipset::aga,
+                            bins > 0 ? bins : kPnnBins);
+    return quantize(image, count, resolve_algorithm(mode, chipset, choice), diversity, bins);
+}
+
 // PNN bins for a plain single-palette encode. AGA lores/hires with 16+
 // colours use 48: mean S2 on examples/*.jpg at 320 wide, 24 -> 48 bins,
 // d4 41.18 -> 42.08, d5 60.65 -> 61.34, d6 71.91 -> 72.86,
@@ -148,17 +166,9 @@ void diversify_palette(Palette& palette,
 // ---------------------------------------------------------------------------
 // Dither-aware palette refinement.
 //
-// Standard k-means assigns each pixel to its nearest palette color. But
-// with dithering, the assignment depends on accumulated error from
-// neighbors — the ditherer may push a pixel to a non-nearest entry. The
-// "optimal" palette for dithered output is different from the one that
-// minimizes per-pixel nearest-color error.
-//
-// This pass iterates:
-//   1. Run the selected dithering method with the current palette
-//   2. For each palette slot, compute the centroid (in OKLab) of all
-//      pixels actually assigned to it by the ditherer
-//   3. Update the palette, snap to chipset precision, repeat
+// Assign each pixel to the nearest OKLab color and weight its centroid
+// contribution by the agreement of neighboring assignments. The plain
+// palette fitter evaluates actual dithered frames after this step.
 //
 // Locked slots (e.g., color 0 = black) are never moved.
 // ---------------------------------------------------------------------------

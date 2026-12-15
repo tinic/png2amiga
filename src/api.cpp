@@ -158,13 +158,6 @@ amiga::Mode parse_mode(const std::string& s) {
 
 using pipeline::resolve_chipset;
 
-quantize::Algorithm quantize_algo(amiga::Chipset chipset, amiga::Mode mode = amiga::Mode::lores) {
-    // Single source of truth — the (mode, chipset, "auto") form
-    // gives the chipset-aware default; see quantize::resolve_algorithm
-    // body for the per-mode rationale.
-    return quantize::resolve_algorithm(mode, chipset, "");
-}
-
 void snap_to_chipset(Palette& pal, amiga::Chipset chipset, amiga::Mode mode = amiga::Mode::lores) {
     if (amiga::is_stf(mode)) {
         for (auto& c : pal.colors)
@@ -895,11 +888,9 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
                                          amiga::Chipset chipset,
                                          const dither::Settings& dith,
                                          int palette_diversity,
-                                         int refine_iterations,
-                                         bool lock_color0,
+                                         const Options& options,
                                          bool has_transparency,
                                          bool use_dpf,
-                                         bool match_range,
                                          const std::vector<LockSpec>& locks,
                                          const std::vector<ReserveSpec>& reserves,
                                          const std::vector<PinSpec>& pins,
@@ -909,7 +900,7 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
                                          int pnn_bins = 0) {
     // Atari uses the full palette (no border slot tied to index 0).
     bool is_atari_local = amiga::is_atari(mode);
-    bool lock_zero = lock_color0 && (has_transparency || !is_atari_local);
+    bool lock_zero = options.lock_color0 && (has_transparency || !is_atari_local);
 
     // 1bpp short-circuit: a 2-centroid quantizer on natural images
     // picks two near-midtones, which crushes contrast and yields the
@@ -990,8 +981,8 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
         }
         auto qfn = [&](std::size_t k) -> Result<Palette> {
             if (is_ega_mode) return quantize::ega_histogram(ega_snapped, k);
-            return quantize::quantize(
-                img, k, quantize_algo(chipset, mode), palette_diversity, pnn_bins);
+            return quantize::plain_palette(
+                img, k, mode, chipset, options.quantizer, palette_diversity, pnn_bins);
         };
         auto quantized = palette_locks::two_pass_quantize(qfn, qc.qcount, qc.kfallback, lock_zero);
         if (!quantized) return std::unexpected{quantized.error()};
@@ -1003,14 +994,14 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
         out.locked_mask = std::move(assembled.locked);
         out.pal_size = std::min(out.pal.size(), max_colors);
 
-        if (match_range) preprocess::match_palette_range(const_cast<Image&>(img), out.pal);
+        if (options.match_range) preprocess::match_palette_range(const_cast<Image&>(img), out.pal);
 
         // Dither-aware refinement (auto-palette only). Same gates as the
         // pre-extraction non-best path. The locked_mask flow keeps slot 0
         // (when lock_color0 is true) at pure black across iterations.
-        if (refine_iterations > 0 && dith.method != dither::Method::none && reserve_count == 0 &&
-            !(amiga::is_cga(mode) || amiga::is_tandy(mode)) && !amiga::is_chunky(mode) && !amiga::is_ega(mode) &&
-            !amiga::is_atari_hi(mode)) {
+        if (options.refine_iterations > 0 && dith.method != dither::Method::none &&
+            reserve_count == 0 && !(amiga::is_cga(mode) || amiga::is_tandy(mode)) &&
+            !amiga::is_chunky(mode) && !amiga::is_ega(mode) && !amiga::is_atari_hi(mode)) {
             auto refined = quantize::refine_with_dither(
                 img,
                 Palette{"refined",
@@ -1019,7 +1010,7 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
                 dith,
                 chipset,
                 mode,
-                static_cast<std::size_t>(refine_iterations),
+                static_cast<std::size_t>(options.refine_iterations),
                 out.locked_mask);
             if (refined) {
                 out.pal.colors = std::move(refined->colors);
@@ -1059,21 +1050,18 @@ Result<PlainAutoTrial> encode_plain_auto(const Image& img,
     if (fit_pairs && palette_pairs::plain_fit_mode(mode) && depth >= 2 && depth <= 8 &&
         reserve_count == 0 && !has_transparency) {
         out.pal.colors.resize(out.pal_size);
-        palette_pairs::joint_refit(
-            img,
-            out.pal.colors,
-            dr,
-            out.locked_mask,
-            palette_pairs::grid_for(chipset, mode),
-            false,
-            [&](const std::vector<Color3f>& p) {
-                return dither::apply(img, std::span<const Color3f>(p), dith);
-            },
-            /*concurrent=*/true);
-        palette_pairs::refine(
-            img, out.pal.colors, dr, dith, out.locked_mask, palette_pairs::grid_for(chipset, mode));
-        palette_pairs::finish_plain(
-            img, out.pal.colors, dr, dith, out.locked_mask, chipset, mode);
+        const bool adaptive = (options.quantizer.empty() || options.quantizer == "auto") &&
+                              !use_dpf && !options.tile && !options.match_range && !start &&
+                              pnn_bins == quantize::plain_pnn_bins(mode, chipset, max_colors);
+        palette_pairs::fit_plain(img,
+                                 out.pal,
+                                 dr,
+                                 dith,
+                                 out.locked_mask,
+                                 chipset,
+                                 mode,
+                                 palette_diversity,
+                                 adaptive ? options.refine_iterations : 0);
         pal_span = std::span<const Color3f>(out.pal.colors);
     }
     out.indices = std::move(dr.indices);
@@ -4993,11 +4981,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                            chipset,
                                            base_dith,
                                            options.palette_diversity,
-                                           options.refine_iterations,
-                                           options.lock_color0,
+                                           options,
                                            has_transparency,
                                            /*use_dpf=*/false,
-                                           /*match_range=*/options.match_range,
                                            options.locks,
                                            options.reserves,
                                            options.pins,
@@ -5068,11 +5054,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                          chipset,
                                          d,
                                          options.palette_diversity,
-                                         options.refine_iterations,
-                                         options.lock_color0,
+                                         options,
                                          has_transparency,
                                          /*use_dpf=*/false,
-                                         /*match_range=*/options.match_range,
                                          options.locks,
                                          options.reserves,
                                          options.pins,
@@ -5155,11 +5139,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                                     chipset,
                                                     base_dith,
                                                     options.palette_diversity,
-                                                    options.refine_iterations,
-                                                    options.lock_color0,
+                                                    options,
                                                     has_transparency,
                                                     /*use_dpf=*/false,
-                                                    /*match_range=*/options.match_range,
                                                     options.locks,
                                                     options.reserves,
                                                     options.pins,
@@ -5225,11 +5207,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                          chipset,
                                          d,
                                          diversity,
-                                         options.refine_iterations,
-                                         options.lock_color0,
+                                         options,
                                          has_transparency,
                                          /*use_dpf=*/false,
-                                         /*match_range=*/options.match_range,
                                          options.locks,
                                          options.reserves,
                                          options.pins,
@@ -5340,7 +5320,8 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
         // examples/*.jpg at 320 wide: below 64 colours the jitter sweep
         // scores as well or better; other dither strengths add <0.05 S2
         // for twice the trials; 32-40 bins never change the pick.
-        if (max_colors >= 64 && quantize_algo(chipset, mode) == quantize::Algorithm::pnn) {
+        if (max_colors >= 64 && quantize::resolve_algorithm(mode, chipset, options.quantizer) ==
+                                    quantize::Algorithm::pnn) {
             std::vector<int> bins{plain_bins};
             for (int b : {quantize::kPnnBins, 48, 64, 80, 96})
                 if (b != plain_bins) bins.push_back(b);
@@ -5395,11 +5376,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                      chipset,
                                      d,
                                      diversity,
-                                     options.refine_iterations,
-                                     options.lock_color0,
+                                     options,
                                      has_transparency,
                                      /*use_dpf=*/false,
-                                     /*match_range=*/options.match_range,
                                      options.locks,
                                      options.reserves,
                                      options.pins,
@@ -5626,11 +5605,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                                        chipset,
                                        auto_dith,
                                        options.palette_diversity,
-                                       options.refine_iterations,
-                                       options.lock_color0,
+                                       options,
                                        has_transparency,
                                        use_dpf,
-                                       options.match_range,
                                        effective_locks,
                                        effective_reserves,
                                        effective_pins,

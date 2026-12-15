@@ -3237,17 +3237,8 @@ Result<Palette> auto_quantize(const Image& image,
         }
         return ega_histogram_quantize(image, max_colors);
     }
-    // PNN with chipset-aware snap: OCS → OCS-snapped PNN, AGA → continuous.
-    if (quantizer == "pnn") {
-        auto pal = quantize::pnn_quantize(image.pixels(),
-                                          max_colors,
-                                          palette_diversity,
-                                          /*snap_to_ocs=*/chipset != amiga::Chipset::aga,
-                                          pnn_bins);
-        return pal;
-    }
-    auto algo = quantize::resolve_algorithm(mode, chipset, quantizer);
-    return quantize::quantize(image, max_colors, algo, palette_diversity, pnn_bins);
+    return quantize::plain_palette(
+        image, max_colors, mode, chipset, quantizer, palette_diversity, pnn_bins);
 }
 
 // Map the CLI --quantizer string to an explicit Algorithm. Returns
@@ -10900,25 +10891,17 @@ int run_main(int argc, char* argv[]) {
             !config->copper && !config->scap && config->palette_file.empty() &&
             reserve_count_std == 0 && !has_transparency) {
             pal.colors.resize(pal_size);
-            palette_pairs::joint_refit(
-                *image,
-                pal.colors,
-                dither_result,
-                std_locked,
-                palette_pairs::grid_for(chipset, config->mode),
-                false,
-                [&](const std::vector<Color3f>& p) {
-                    return dither::apply(*image, std::span<const Color3f>(p), dith);
-                },
-                /*concurrent=*/true);
-            palette_pairs::refine(*image,
-                                  pal.colors,
-                                  dither_result,
-                                  dith,
-                                  std_locked,
-                                  palette_pairs::grid_for(chipset, config->mode));
-            palette_pairs::finish_plain(
-                *image, pal.colors, dither_result, dith, std_locked, chipset, config->mode);
+            const bool adaptive = (config->quantizer.empty() || config->quantizer == "auto") &&
+                                  !config->dual_playfield && !config->match_range && !config->tile;
+            palette_pairs::fit_plain(*image,
+                                     pal,
+                                     dither_result,
+                                     dith,
+                                     std_locked,
+                                     chipset,
+                                     config->mode,
+                                     config->palette_diversity,
+                                     adaptive ? config->refine_iterations : 0);
             pal_span = std::span<const Color3f>(pal.colors);
         }
 

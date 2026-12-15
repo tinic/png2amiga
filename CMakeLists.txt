@@ -3104,6 +3104,10 @@ sys.exit(0 if ok else 1)")
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_strokes.py
             $<TARGET_FILE:png2amiga>)
+    add_test(NAME adaptive-quantization
+        COMMAND ${PNG2AMIGA_PYTHON} -B
+            ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_quantization.py
+            $<TARGET_FILE:png2amiga> $<TARGET_FILE:api_pipeline_smoke>)
     add_test(NAME indexed-channel-detail
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_channels.py

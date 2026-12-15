@@ -37,6 +37,14 @@ for (const name of ['png2amiga', 'png2amiga-nosimd']) {
   const { default: create } = await import(pathToFileURL(path + '.js').href)
   const encoder = await create({ wasmBinary: await readFile(path + '.wasm') })
   await checkCga(encoder)
+  // Compare against the single-quantizer fallback within each WASM build.
+  const photo = new Uint8Array(await readFile('examples/makena.jpg'))
+  const plain = { mode: 'lores', depth: 4, width: 160, height: 112, refineIterations: 8 }
+  const original = encoder.convertRGBA(photo, { ...plain, quantizer: 'ocs-bruteforce' })
+  const adaptive = encoder.convertRGBA(photo, plain)
+  for (const frame of [original, adaptive]) assert.ok(!frame.error, frame.error)
+  assert.ok(adaptive.s2 >= original.s2, `${name} adaptive palette lost quality`)
+  console.log(name, 'makena.jpg', 'OCS 16', original.s2, adaptive.s2)
   const convert = (width, best, options = {}) => {
     const mode = options.mode || 'ham6'
     const r = encoder.convertRGBA(image, { mode, width, best, ...options })
