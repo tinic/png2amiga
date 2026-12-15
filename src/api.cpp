@@ -2540,7 +2540,8 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
         } else {
             enc = thomson::encode(*image, mode, dith, {}, nullptr, options.cell_refine);
             if (enc && amiga::is_thomson_programmable(mode))
-                enc = thomson::fit_palette(*image, std::move(*enc), mode, dith, options.cell_refine);
+                enc = thomson::fit_palette(*image, std::move(*enc), mode, dith, options.cell_refine,
+                                           !has_transparency);
             if (enc && mode == amiga::Mode::thomson_to8_320x16)
                 enc = thomson::refine_palette(*image, std::move(*enc), dith, options.cell_refine);
         }

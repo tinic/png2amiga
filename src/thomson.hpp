@@ -67,14 +67,20 @@ struct EncodeResult {
 // pass (forme-couleur uses per-cell candidate dithering; bitmap modes
 // dither against the full snapped palette).
 // `to8_palette` overrides the auto-quantized palette for the TO8
-// forme-couleur mode (16 entries; ignored for TO7's fixed palette and
-// for the bitmap modes). Used by the --best population palette search.
+// modes when its size matches the hardware slots. Ignored for TO7.
 Result<EncodeResult> encode(const Image& image,
                             amiga::Mode mode,
                             const dither::Settings& settings = {},
                             const FormeCouleurParams& fc = {},
                             const std::vector<PaletteEntry>* to8_palette = nullptr,
                             bool refine_cells = false);
+
+// Pack a native bitmap from the exact snapped colors and row-major
+// indices selected by palette fitting or diffusion.
+EncodeResult pack_bitmap(const Image& image,
+                         amiga::Mode mode,
+                         const std::vector<Color3f>& colors,
+                         const std::vector<std::uint8_t>& idx);
 
 // Shared 8x1 pair optimizer for MSX1. Returns row-major color nibbles in
 // page_a and pattern bytes in page_b; the MSX encoder arranges VRAM tables.

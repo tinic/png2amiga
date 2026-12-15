@@ -5025,3 +5025,232 @@ same printed score. These are full-frame CLI scores only.
   and recheck after packing at the first pixel of each interval.
   Replay HAM6/8 separately and follow HAM changes through the next
   SET. Verify the live URLs after the wrapper refresh.
+
+## 2026-12-15 · Thomson TO8 indexed bitmaps
+
+Start from 1eef1c18 (encoder 5cf71a83). The prior wrapper verified
+the release assets and origin/main. Inspect the native TO8 bitmap
+path shared by the CLI and API. Palette fitting caches complete
+encodes keyed by the hardware palette. A better placement of dots
+with identical inks would retrieve the old pattern. Test a final
+search after palette fitting and pack its actual indices. Compare
+the MSX2 shadow and box checks to the stricter Amiga stroke rule.
+Keep 640×2 and both attribute modes as controls.
+
+### Development trials
+
+Use native 320×200 and 160×200 center crops of Asterix, chuck29,
+fantasy, ramps and space3, plus detail_fixture.py tiled from the
+upper left. Use Floyd–Steinberg and the default tuning. Replay
+both exported pages with the .pal sidecar and score the resulting
+RGB bytes with the baseline CLI's --score-vs. Measure contrast
+loss, excess and the return toward a strong edge on its next
+nearly flat step using details.py. For every aligned 4×4 block
+whose source pixels each span at most four levels across RGB,
+measure the channel range of the mean RGB residual. Average this
+cast over eligible blocks in each frame. Ten frames had such blocks.
+
+- Try the guarded MSX2 palette and diffusion search including
+  shadow checks, nested patches and dot moves with the aligned
+  2×2 guard. Twelve gains, +3.403 S2 mean. All twelve palettes
+  stayed fixed. Four-color space3 gained 2.76 yet its neutral
+  cast rose from 28.41 to 67.63 on 52 blocks. On sixteen-color
+  chuck29, one-pixel return rose by 0.256 and overall step error
+  by 1.52. Four-color digits gained 5.45 but excess contrast
+  rose 2.83. Reject this selection rule.
+- Also require nonincreasing RGB, all-step and return errors,
+  limiting increases in both loss and excess to 0.1 byte.
+  Eleven gains and one tie, +1.243 S2. Four-color ramps tied.
+  A separate run restricting changes to nested patches and dots
+  with a second, stricter stroke pass gained 1.052. Sixteen-color
+  chuck29 lost most of the improvement in dark error. Keep
+  whole-frame diffusion candidates eligible.
+- Add the stricter stroke pass to the full search and, before
+  the local passes, try moving each used register by one hardware
+  level in blue, red and green order with the dot pattern held
+  fixed. Eleven gains, +2.102 mean. Four-color Asterix gained
+  6.18. Four-color digits lost the cast on its neutral blocks
+  but on space3 it rose 1.96. Add the neutral check above,
+  requiring no increase over the initial fit. Mean +2.101,
+  with cast lower on three frames and unchanged on seven.
+- Trying a second register pass after the local search gave six
+  more increases (+0.244 across twelve), each with worse RGB and
+  2×2, 4×4 and 8×8 tone errors than the first pass. On sixteen-color
+  space3, strong-edge MAE rose 0.603 and return rose 0.168. Stop
+  before the second register pass.
+- For the remaining four-color ramps tie, check offline all 63
+  in-range single-register neighbors at distance one in any
+  combination of channels, holding indices fixed. None of 44
+  simultaneous changes passed the detail, color and cast checks.
+  Only one of 19 single-channel moves passed. Reducing blue in slot
+  two tied at −64.23 S2. This image has a blue first ink and no
+  black. Reassigning dots as well as colors is worth testing.
+
+### Retained search and code inspection
+
+- The shared Thomson branch in api.cpp enables the extra search
+  for opaque 320×4 and 160×16 TO8 bitmaps with positive strength
+  and clamp and a supported diffusion kernel. Preserve the existing
+  palette fit. Skip storing its intermediate packed frames on these
+  two paths. Use the fitted palette and indices to compare full
+  diffusion patterns, adjust register codes, then choose patches
+  and individual dots. Repack both pages and render the preview
+  from the selected indices with the same hardware table.
+- Require each accepted frame to beat the current winner by more
+  than 0.001 S2. Keep the initial fit as the common reference for
+  edge, all-step, shadow, 8×8 tone, one-pixel return, RGB and
+  neutral cast checks. Share the 0.1-byte contrast limits with
+  CGA and CPC Plus. In the local passes use the MSX2 shadow rule
+  and aligned 2×2 checks, then recheck individual strokes with
+  the Amiga dot search. The full-frame candidates and palette
+  changes can still alter the direction of an individual stroke.
+- The CLI and API use the same encoder. No changes to mode
+  selection, bit order, dimensions, strength multiplier, receiving
+  clamp or the set of eligible kernels. No shootout path uses the
+  new search. Reused the cached Makena results and checked the 35
+  README rows in descending S2 order, all 13 png2amiga matches
+  to shootout.csv, the 22 external rows and both text comparisons.
+
+### Measured quality and exported hardware replay
+
+See thomson-detail.csv. Reuse the 12 development inputs and add
+16 held-out combinations. At both depths add native center crops
+of shooter, macaw, photo and grungy with Floyd–Steinberg, plus
+digits with Atkinson, Asterix with Sierra Lite, chuck29 with Stucki
+and space3 with Jarvis. Save all sources losslessly before encoding
+at native size without scaling. Keep sources, exports and decoded
+PNGs locally in the ignored 1eef1c18-to8 experiment directory.
+Score the replays against the identical input with the starting
+CLI. Three of 56 scores differ from the in-process CLI score
+by 0.01 at printed precision. Both sets are in the CSV. The means
+below use decoded scores and equal weight per frame.
+
+| TO8 bitmap | Gains / ties | S2 before → after | Strong-edge MAE | Dark MAE | One-pixel return |
+|---|---:|---:|---:|---:|---:|
+| 320×4 | 13 / 1 | −28.761 → −26.937 | 36.551 → 35.916 | 22.442 → 20.794 | 9.494 → 8.998 |
+| 160×16 | 14 / 0 | 7.682 → 9.244 | 20.287 → 19.545 | 21.124 → 19.240 | 7.231 → 6.723 |
+
+- Mean +1.693 S2 overall and +1.388 on the 16 held-out cases,
+  all gains. Dark averages exclude grungy at both widths because
+  there were no adjacent pixels both below 32. Strong-edge loss
+  fell 15.354 → 14.783 and excess fell 13.066 → 12.948. Eleven
+  individual frames had more excess, at most +0.0994. No increase
+  in strong-edge MAE, loss, return, dark error or RGB error. The
+  19 neutral samples averaged 7.582 → 7.130 cast. Sixteen-color
+  ramps gained 3.12 S2 but 2×2 tone error rose 0.012. At the same
+  depth photo gained 0.01 with 4×4 error up 0.006.
+- In the first 224×144 of four-color Floyd–Steinberg digits,
+  mean absolute step errors fell 25.20 → 24.37 on lettering,
+  27.37 → 26.89 on horizontal hairlines, 22.53 → 22.17 on verticals
+  and 29.16 → 28.44 on checkers. Dark vertical contrast remains
+  excessive at 22.70 versus 5.56, previously 22.80. The darker
+  rows still look stippled. Neutral cast on this frame fell
+  3.62 → 0. Four-color space3 still has blue shadows despite the
+  improvement over both the rejected trial and original fit.
+- Across 142,857 dark axial steps of at least four levels, correct
+  directions rose 45,299 → 45,833 and reversals fell 8,650 → 7,349.
+  All 22 previously correct dark directions lost and all 26 new
+  increases in dark overshoot came from sixteen-color FS chuck29.
+  That frame gained 7.00 S2 and its dark MAE fell by 13.50, but
+  there were only 110 such dark steps. Across all 353,874 strong
+  edges, correct directions rose 230,501 → 235,918 with 150 losses
+  of direction, also confined to that frame.
+- Decode the two 8,000-byte pages and GB,R palette registers
+  independently. For four colors read B as high plane and A as
+  low plane, MSB first. For sixteen read high then low nibbles
+  of B, followed by high then low nibbles of A. All 28 final
+  exports matched native API RGB pixels. Eight changed palettes,
+  19 changed only the index map and four-color ramps was byte
+  identical. The 12 development exports reproduced the retained
+  trial exactly after cleanup.
+- Traced those 22 dark steps to the lower left of chuck29. Replaying
+  the new palette with the old dots lost no directions. Keeping the
+  old palette with the new dots lost all 22. Both versions use
+  slots 14, 0 and 1 there (black, blue and gray). In an offline
+  repair, restore the original indices on both endpoints of the
+  affected steps. This changes 26 pixels and leaves three directions
+  lost at neighboring steps. Reversals drop from 20 to 12 but dark
+  MAE rises 26.54 → 29.49, S2 falls 19.56 → 19.52 and RGB error
+  exceeds the starting fit. Restoring all pixels below 32 recovers
+  every direction but returns dark MAE to 40.04. Restoring the
+  affected 8×8 tiles instead raises it to 40.38. Reject all three.
+
+### Verification
+
+- The API matched both custom Atkinson exports at strength 0.67
+  and clamp 0.055 on native Asterix. Timed a separate repeat of
+  digits, Asterix, space3 and chuck29 at both widths with
+  Floyd–Steinberg, alternating build order. All 16 pairs of files
+  (.bin and .pal) reproduced their earlier bytes. Child CPU time
+  including startup and output averaged 0.636 → 2.172 seconds per
+  frame (3.42×), medians 0.646 → 2.231. Other builds and encodes
+  ran concurrently. This is a substantial cost for the added search.
+- All 15 analytical detail tests passed. Compiled indexed_refine,
+  thomson and api with both Emscripten Release configurations.
+  Combined unlinked object sizes increased by 5,676 bytes SIMD
+  and 14,684 bytes scalar. The wrapper measures linked sizes.
+- Rechecked the earlier 320-wide Atkinson HAM6 Strips results with
+  default swaps in full-strips-abe87528.json. From 360bb4af to
+  abe87528 fantasy.jpg rose 79.25 → 79.67 and photo.jpg rose
+  66.99 → 67.22 S2. No new HAM quality claims in this pass.
+- All 17 bypass controls matched baseline bytes. These covered
+  TO7 and TO8 forme-couleur, TO8 640×2 and both affected modes
+  with none, Bayer 4×4, opt-checker, Gilbert, zero strength, zero
+  clamp or one transparent pixel.
+- All 33 focused CTests passed. Added thomson-indexed-detail for
+  hardware replay, API parity, neutral cast, digits, hairlines,
+  checkers, dark gradients, tone and edge behavior. Included
+  CGA 320 and CPC Plus two-ink regressions for the shared contrast
+  comparison, MSX2 and regular Amiga detail, GBA, plain and Sliced
+  Amiga export replay including HAM6/8, AGA 64–256, dual playfield
+  and Strips replay for dual playfield, Lores depths 1–4, EHB
+  and HAM6.
+- Used the generated Release commands to compile and link the
+  final CLI and API for tests and the inventory. Ran the generated
+  CTest commands with these executable paths. Ninja recovered
+  incomplete dependency data and did a full rebuild. Both rebuilt
+  executables matched all 12 file-backed Mach-O sections of their
+  tested counterpart except for the generated version string
+  (1378 → 1382). All three recompiled encoder objects matched
+  byte for byte for both targets.
+- Checked the current and previous comparison trees for 1eef1c18
+  and e1436ee0 against their committed manifests including both
+  WASM modules. The browser access host was unavailable. The
+  sandbox blocked HTTP on loopback ports 4173 and 4174 and the
+  approval request failed. Live URL verification remains pending.
+  The wrapper handles the production build, WASM smoke and
+  manifest checks, commits, push and local snapshot refresh.
+- Smoke coverage used all 135 survey.py cases through the CLI
+  and API with the previous 224×144 Asterix crop. Every preview
+  matched, including the five Thomson modes, all other non-Amiga
+  families, HAM6/8, Sliced and Strips. These are parity checks.
+  The new measured quality comparisons cover only the two TO8
+  bitmap modes above.
+
+### Next experiments
+
+- Return to regular AGA 64–256. Inspection of refill_palettes
+  shows it only considers unused slots and ranks squared color
+  and step residuals. On macaw and thin lettering count assignments
+  to each pair of registers on reversed steps. Try changing only
+  one channel of the less frequent endpoint with the dots fixed,
+  even when no slots are free. Compare the lightness and spatial
+  fits against the current winner. Reuse the Makena reference
+  and rescore only affected png2amiga rows if retained.
+- For Sliced Lores Asterix and Strips EHB space3, inspection of
+  refine_sliced_pixels and diffuse_strips confirms that both
+  discard one entire rendered pattern. Test selecting 2×2 patches
+  from the other pattern only where row or interval palettes
+  match at each position. Use displayed RGB for incident steps
+  and the return check. Replay the packed planes across capped
+  row changes and masked writes before accepting. Keep HAM
+  separate because a changed operation affects later pixels.
+- On TO8 chuck29 try restoring only the weaker endpoint of a
+  lost step using the nearest of black, blue and gray. Check all
+  neighboring steps before and after, then score against the
+  current result. Try a fourth ink reserved for neutral ramps
+  with a fresh diffusion pass and the new cast check. For 640×2
+  compare a threshold projected onto the segment between its
+  two programmable colors with the CPC Plus approach, using
+  actual TO8 levels. Replay eight bits from page B then eight
+  from A. Recheck the local comparison URLs after refresh.

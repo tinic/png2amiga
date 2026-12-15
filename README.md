@@ -467,7 +467,14 @@ best of its original palette, single-color fitting, and paired fitting. With
 cells. Every candidate uses the selected dither and is fully encoded with
 TO8's intensity table and two-color-per-8×1-cell restriction; S2 selects the
 winner. This can be substantially slower with cell refinement enabled.
-TO7's fixed palette, TO8 bitmap modes, and `--best` retain their existing paths.
+TO7's fixed palette and `--best` retain their existing paths.
+
+TO8 four- and sixteen-color bitmaps also compare diffusion patterns and
+adjust individual channels by one step on the hardware intensity scale.
+For opaque images this runs with Floyd–Steinberg, Atkinson, Sierra Lite,
+Stucki or Jarvis when strength and error clamp are positive. The search
+takes extra time and keeps the original fit unless the new frame improves
+S2 and passes checks on edges, shadows, local tone and color cast.
 
 `--cell-refine` optionally refines colors and pixel patterns across cell
 boundaries in TO7/70, TO8 forme-couleur, CGA text, all C64 modes, and TED

@@ -10,7 +10,8 @@ inline EncodeResult fit_palette(const Image& source,
                                 EncodeResult seed,
                                 amiga::Mode mode,
                                 const dither::Settings& settings,
-                                bool cells) {
+                                bool cells,
+                                bool opaque) {
     if (seed.palette.size() < 2) return seed;
     auto linear = [](const std::vector<PaletteEntry>& entries) {
         std::vector<Color3f> out;
@@ -30,6 +31,9 @@ inline EncodeResult fit_palette(const Image& source,
         }
         return d;
     };
+    const bool refine_bitmap =
+        opaque && palette_pairs::regular_diffusion(settings) &&
+        (mode == amiga::Mode::thomson_to8_320x4 || mode == amiga::Mode::thomson_to8_160x16);
     std::vector<std::pair<std::vector<int>, EncodeResult>> trials;
     auto encode = [&](const std::vector<Color3f>& pal) {
         std::vector<PaletteEntry> entries;
@@ -42,7 +46,8 @@ inline EncodeResult fit_palette(const Image& source,
         auto r = thomson::encode(source, mode, settings, {}, &entries, cells);
         if (!r) return dither::DitherResult{};
         auto d = indices_of(*r, pal);
-        trials.emplace_back(palette_pairs::key(pal, palette_pairs::kThomson), std::move(*r));
+        if (!refine_bitmap)
+            trials.emplace_back(palette_pairs::key(pal, palette_pairs::kThomson), std::move(*r));
         return d;
     };
     auto colors = linear(seed.palette);
@@ -51,6 +56,13 @@ inline EncodeResult fit_palette(const Image& source,
     palette_pairs::joint_refit(source, colors, output, {}, palette_pairs::kThomson, false, encode);
     if (amiga::is_thomson_bitmap(mode))
         palette_pairs::refine_with(source, colors, output, {}, palette_pairs::kThomson, encode);
+    // Different index patterns can have the same palette key. Pack the
+    // winning pattern directly instead of looking it up in the trial cache.
+    if (refine_bitmap) {
+        palette_pairs::refine_regular(source, colors, output, settings, {}, palette_pairs::kThomson,
+                                      palette_pairs::RegularSearch::to8);
+        return pack_bitmap(source, mode, colors, output.indices);
+    }
     const auto key = palette_pairs::key(colors, palette_pairs::kThomson);
     if (key == seed_key) return seed;
     for (auto& [k, r] : trials)

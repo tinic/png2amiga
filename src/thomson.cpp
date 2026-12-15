@@ -411,13 +411,23 @@ Result<EncodeResult> encode_bitmap(const Image& image,
     auto view = make_view(palette_entries);
 
     auto dith_result = dither::apply(image, view.lin, settings);
+    return pack_bitmap(image, mode, view.lin, dith_result.indices);
+}
+
+}  // namespace
+
+EncodeResult pack_bitmap(const Image& image,
+                         amiga::Mode mode,
+                         const std::vector<Color3f>& colors,
+                         const std::vector<std::uint8_t>& idx) {
+    const auto W = image.width();
+    const auto H = image.height();
 
     EncodeResult res;
     res.rendered = Image(W, H);
-    for (std::size_t i = 0; i < dith_result.indices.size(); ++i)
-        res.rendered.pixels()[i] = view.lin[dith_result.indices[i]];
+    for (std::size_t i = 0; i < idx.size(); ++i)
+        res.rendered.pixels()[i] = colors[idx[i]];
 
-    const auto& idx = dith_result.indices;
     if (mode == amiga::Mode::thomson_to8_160x16) {
         // 16-bit word = pageB<<8 | pageA. 4 px per word, 4bpp:
         //   px0 = pageB[7:4], px1 = pageB[3:0], px2 = pageA[7:4], px3 = pageA[3:0]
@@ -478,12 +488,10 @@ Result<EncodeResult> encode_bitmap(const Image& image,
         }
     }
 
-    res.palette = palette_entries;
+    for (auto color : colors) res.palette.push_back(snap_to8(color));
     res.total_error = oklab_error(image, res.rendered);
     return res;
 }
-
-}  // namespace
 
 Result<EncodeResult> encode_msx_cells(const Image& image,
                                     const std::vector<Color3f>& colors,

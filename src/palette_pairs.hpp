@@ -61,6 +61,13 @@ struct DetailError {
     bool preserves(const DetailError& baseline) const {
         return edge_mae <= baseline.edge_mae && dark <= baseline.dark && blocks <= baseline.blocks;
     }
+
+    // Smaller total edge error can still hide flatter strokes or more overshoot.
+    bool preserves_contrast(const DetailError& baseline) const {
+        return preserves(baseline) && steps <= baseline.steps &&
+               edge_loss <= baseline.edge_loss + 0.1f &&
+               edge_mae - edge_loss <= baseline.edge_mae - baseline.edge_loss + 0.1f;
+    }
 };
 DetailError detail_error(const dither::PrecomputedImage& image,
                          const std::vector<Color3f>& palette,
@@ -78,7 +85,7 @@ inline bool regular_diffusion(const dither::Settings& settings) {
             method == M::stucki || method == M::jarvis);
 }
 
-enum class RegularSearch { indexed, ehb, guarded, fixed_pattern, msx2 };
+enum class RegularSearch { indexed, ehb, guarded, fixed_pattern, msx2, to8 };
 
 // CGA 320 uses fixed hardware slots. Keep the nearest-color choice
 // as the starting point for the automatic diffusion search.

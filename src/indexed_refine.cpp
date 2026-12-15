@@ -416,6 +416,42 @@ int byte_luma(Color3f s) {
     return 2126 * byte(s.r) + 7152 * byte(s.g) + 722 * byte(s.b);
 }
 
+// Measure the color cast in aligned 4x4 blocks of nearly gray pixels.
+// A single nonzero TO8 channel starts at 96, even on a dark background.
+int neutral_cast(const dither::PrecomputedImage& image,
+                 const std::vector<Color3f>& colors,
+                 const dither::DitherResult& frame) {
+    auto bytes = [](Color3f s) {
+        return std::array<int, 3>{static_cast<int>(s.r * 255 + 0.5f),
+                                  static_cast<int>(s.g * 255 + 0.5f),
+                                  static_cast<int>(s.b * 255 + 0.5f)};
+    };
+    auto range = [](const auto& rgb) {
+        auto [lo, hi] = std::minmax_element(rgb.begin(), rgb.end());
+        return *hi - *lo;
+    };
+    std::vector<std::array<int, 3>> inks;
+    for (auto c : colors) inks.push_back(bytes(linear_to_srgb(c)));
+    auto block = [&](std::size_t start) {
+        std::array<int, 3> residual{};
+        for (std::size_t y = 0; y < 4; ++y) {
+            for (std::size_t x = 0; x < 4; ++x) {
+                const auto i = start + y * image.width + x;
+                const auto src = bytes(image.image_s[i]);
+                if (range(src) > 4) return 0;
+                const auto& ink = inks[frame.indices[i]];
+                for (std::size_t c = 0; c < 3; ++c) residual[c] += ink[c] - src[c];
+            }
+        }
+        return range(residual);
+    };
+    int total = 0;
+    for (std::size_t y = 0; y + 4 <= image.height; y += 4)
+        for (std::size_t x = 0; x + 4 <= image.width; x += 4)
+            total += block(y * image.width + x);
+    return total;
+}
+
 enum class DotAxis { horizontal, vertical, both };
 enum class DotGuard { none, blocks, strokes };
 
@@ -877,9 +913,7 @@ palette::CgaPalette refine_cga(const Image& source,
         const std::vector<Color3f> pal(inks.begin(), inks.end());
         auto consider = [&](const dither::DitherResult& trial) {
             const auto e = detail_error(image, pal, trial);
-            if (!e.preserves(limit) || e.steps > limit.steps ||
-                e.edge_loss > limit.edge_loss + 0.1f ||
-                e.edge_mae - e.edge_loss > limit.edge_mae - limit.edge_loss + 0.1f ||
+            if (!e.preserves_contrast(limit) ||
                 edge_returns(image, pal, trial) > returns || color_error(image, pal, trial) > rgb_limit)
                 return;
             const float score = score_indexed(ref, pal, trial.indices);
@@ -948,9 +982,7 @@ void refine_two_inks(const Image& source,
     const auto returns = edge_returns(image, colors, output);
     auto accept = [&](const std::vector<Color3f>& pal, const dither::DitherResult& frame) {
         const auto error = detail_error(image, pal, frame);
-        if (!error.preserves(limit) || error.steps > limit.steps ||
-            error.edge_loss > limit.edge_loss + 0.1f ||
-            error.edge_mae - error.edge_loss > limit.edge_mae - limit.edge_loss + 0.1f ||
+        if (!error.preserves_contrast(limit) ||
             edge_returns(image, pal, frame) > returns)
             return false;
         const float score = score_indexed(ref, pal, frame.indices);
@@ -1022,8 +1054,9 @@ void refine_regular(const Image& source,
                     const Grid& grid,
                     RegularSearch search) {
     const bool ehb = search == RegularSearch::ehb;
-    const bool msx2 = search == RegularSearch::msx2;
-    const bool guard_all = search == RegularSearch::guarded || msx2;
+    const bool to8 = search == RegularSearch::to8;
+    const bool guarded_dots = search == RegularSearch::msx2 || to8;
+    const bool guard_all = search == RegularSearch::guarded || guarded_dots;
     const bool fixed = search == RegularSearch::fixed_pattern;
     if (source.width() < 8 || source.height() < 8 || colors.size() < 2 ||
         (ehb ? colors.size() != 64 : colors.size() > 256) ||
@@ -1045,13 +1078,22 @@ void refine_regular(const Image& source,
     float edge_limit = -1;
     std::optional<DetailError> detail_limit;
     if (guard_all) detail_limit = detail_error(precomputed, colors, output);
+    const auto returns = to8 ? edge_returns(precomputed, colors, output) : 0;
+    const int cast = to8 ? neutral_cast(precomputed, colors, output) : 0;
+    const auto rgb_error = to8 ? color_error(precomputed, colors, output) : 0;
     auto test = [&](const std::vector<Color3f>& pal, dither::DitherResult r, bool guard = false) {
+        // Reject ineligible TO8 register steps before scoring a full frame.
+        if (to8 && (!detail_error(precomputed, pal, r).preserves_contrast(*detail_limit) ||
+                    edge_returns(precomputed, pal, r) > returns ||
+                    neutral_cast(precomputed, pal, r) > cast ||
+                    color_error(precomputed, pal, r) > rgb_error))
+            return;
         auto score = score_indexed(ref, pal, r.indices);
         if (score > best + 0.001f) {
             // Guarded searches compare against the original fit throughout.
             // On Amiga, anchor each additional search to the prior result.
             if (guard_all) {
-                if (!detail_error(precomputed, pal, r).preserves(*detail_limit)) return;
+                if (!to8 && !detail_error(precomputed, pal, r).preserves(*detail_limit)) return;
             } else if (guard) {
                 if (edge_limit < 0)
                     edge_limit = detail_error(precomputed, colors, output).edge_mae + 0.05f;
@@ -1086,9 +1128,9 @@ void refine_regular(const Image& source,
     auto refine_patches = [&](Patches kind) {
         const bool match_color = kind != Patches::luma;
         const bool nested = kind == Patches::nested;
-        if (search != RegularSearch::indexed && !(msx2 && nested)) return;
-        const auto guard = msx2 ? StrokeGuard::shadow_contrast
-                                : nested ? StrokeGuard::direction : StrokeGuard::none;
+        if (search != RegularSearch::indexed && !(guarded_dots && nested)) return;
+        const auto guard = guarded_dots ? StrokeGuard::shadow_contrast
+                                        : nested ? StrokeGuard::direction : StrokeGuard::none;
         const auto start = best;
         patch_limit = detail_error(precomputed, colors, output);
         if (match_color) return_limit = edge_returns(precomputed, colors, output);
@@ -1144,7 +1186,7 @@ void refine_regular(const Image& source,
     };
 
     auto refine_dots = [&](DotGuard guard) {
-        if (search != RegularSearch::indexed && !msx2) return;
+        if (search != RegularSearch::indexed && !guarded_dots) return;
         const auto start = best;
         const bool mono = colors.size() == 2;
         const DotImage input(precomputed, colors);
@@ -1370,13 +1412,32 @@ void refine_regular(const Image& source,
     // Keep the winning index map, including the requested kernel's pattern.
     auto fit_channels = [&] {
         const float tick = grid.channel_step;
-        if (ehb || tick <= 0) return;
+        if (ehb || (tick <= 0 && !to8)) return;
         const auto limit = detail_error(precomputed, colors, output);
         const auto start = best;
         std::array<bool, 256> used{};
         for (auto k : output.indices) used[k] = true;
         for (std::size_t k = 0; k < colors.size(); ++k) {
             if (!used[k] || (k < locked.size() && locked[k])) continue;
+            if (to8) {
+                // The EF9369 ramp is nonuniform. Move by one DAC code,
+                // starting with blue, which has the least luma impact.
+                for (int step : {1, 256, 16}) {
+                    const int code = thomson_code(colors[k]);
+                    for (int sign : {-1, 1}) {
+                        const int next = ((code / step) & 15) + sign;
+                        if (next < 0 || next > 15) continue;
+                        const int value = code + sign * step;
+                        const auto c = color_space::srgb_hex_to_linear(
+                            palette::thomson_rgb_hex(value >> 8, (value >> 4) & 15, value & 15));
+                        if (std::find(colors.begin(), colors.end(), c) != colors.end()) continue;
+                        auto trial = colors;
+                        trial[k] = c;
+                        test(trial, output);
+                    }
+                }
+                continue;
+            }
             for (auto step : {Color3f{tick, 0, 0}, Color3f{0, tick, 0}, Color3f{0, 0, tick}}) {
                 const auto rgb = linear_to_srgb(colors[k]);
                 auto chosen = colors[k];
@@ -1568,10 +1629,10 @@ void refine_regular(const Image& source,
     // channel fit could reverse the ordering of two nearby levels.
     if (n <= 16) {
         refine_patches(Patches::nested);
-        refine_dots(msx2 ? DotGuard::blocks : DotGuard::none);
-        // Start from the finished Amiga pattern. Recheck aligned 2x2
+        refine_dots(guarded_dots ? DotGuard::blocks : DotGuard::none);
+        // Start from the finished pattern. Recheck aligned 2x2
         // tone, individual strokes and the colors of both dots locally.
-        if (search == RegularSearch::indexed) refine_dots(DotGuard::strokes);
+        if (search == RegularSearch::indexed || to8) refine_dots(DotGuard::strokes);
     }
 }
 }  // namespace png2amiga::palette_pairs
