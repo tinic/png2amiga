@@ -1532,12 +1532,12 @@ void refine_two_inks(const Image& source,
 // Reassign dots on a fixed hardware palette. Compare full RGB differences
 // to protect edges that have little luma contrast. Keep running errors for
 // aligned 2x2 and 4x4 mixtures in linear light and for 8x8 tone in byte luma.
-static void refine_color_steps(const Image& source,
-                               const dither::PrecomputedImage& image,
-                               const ssimulacra2::PrecomputedSource& ref,
-                               const std::vector<Color3f>& colors,
-                               dither::DitherResult& output,
-                               float best) {
+static float refine_color_steps(const Image& source,
+                                const dither::PrecomputedImage& image,
+                                const ssimulacra2::PrecomputedSource& ref,
+                                const std::vector<Color3f>& colors,
+                                dither::DitherResult& output,
+                                float best) {
     const auto w = image.width, h = image.height;
     const DotImage input(image, colors);
     const auto& rgb = input.rgb;
@@ -1667,13 +1667,241 @@ static void refine_color_steps(const Image& source,
             winner = std::move(pixels);
         }
     }
-    if (winner.empty()) return;
+    if (winner.empty()) return best;
     output.indices = std::move(winner);
     output.total_error = 0;
     for (std::size_t i = 0; i < output.indices.size(); ++i)
         output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
                                                                   colors[output.indices[i]]);
+    return best;
 }
+
+namespace {
+// Track the error in each dot's three surrounding mixtures. Linear light
+// models the displayed mix. The sRGB sums anchor it to the original
+// diffusion pattern's local tone, especially in dark parts of the image.
+void rebalance_dots(const Image& source,
+                    const dither::PrecomputedImage& image,
+                    const std::vector<Color3f>& colors,
+                    std::vector<std::uint8_t>& pixels,
+                    bool favor_tone) {
+    const auto w = image.width, h = image.height;
+    struct Box {
+        Color3f linear{}, srgb{};
+        float weight{}, area{}, limit{};
+    };
+    std::array<std::vector<Box>, 3> boxes;
+    for (std::size_t level = 0; level < boxes.size(); ++level) {
+        const auto side = 2u << level;
+        boxes[level].resize(((w + side - 1) / side) * ((h + side - 1) / side));
+    }
+    auto box = [&](std::size_t i, std::size_t level) -> Box& {
+        const auto side = 2u << level;
+        return boxes[level][(i / w / side) * ((w + side - 1) / side) + (i % w) / side];
+    };
+    std::vector<Color3f> rgb;
+    for (auto c : colors)
+        rgb.push_back(linear_to_srgb(c));
+    auto residual = [&](std::size_t i) {
+        return rgb[pixels[i]] - image.image_s[i];
+    };
+    for (std::size_t i = 0; i < pixels.size(); ++i) {
+        const auto src = source.pixels()[i];
+        for (std::size_t level = 0; level < boxes.size(); ++level) {
+            auto& b = box(i, level);
+            b.linear += colors[pixels[i]] - src;
+            b.srgb += residual(i);
+            b.weight += luma_of(src) + 0.04f;
+            b.area += 1;
+        }
+    }
+    for (auto& layer : boxes)
+        for (auto& b : layer) {
+            b.weight = 1 / b.weight;
+            b.limit = std::abs(luma_of(b.srgb)) + b.area * (0.08f / 64);
+        }
+
+    // For a change d to a residual r, the squared error changes by
+    // <2r + d, d>. Sum r and its coefficients once per pixel. The two
+    // searches emphasize either single-pixel detail or the blended tone.
+    const float emphasis = favor_tone ? 24.f : 8.f;
+    const float detail = favor_tone ? 0.1f : 0.7f;
+    auto product = [&](Color3f a, Color3f b) {
+        return a.r * b.r + a.g * b.g + a.b * b.b + emphasis * luma_of(a) * luma_of(b);
+    };
+    for (std::size_t y = 1; y + 1 < h; ++y) {
+        for (std::size_t x = 1; x + 1 < w; ++x) {
+            const auto i = y * w + x;
+            const auto old = pixels[i];
+            const auto error = residual(i);
+            auto gradient = error * 4;
+            for (auto j : {i - 1, i + 1, i - w, i + w})
+                gradient -= residual(j);
+            Color3f linear{}, srgb{};
+            float weight = 0, mix = 0;
+            for (std::size_t level = 0; level < boxes.size(); ++level) {
+                const auto& b = box(i, level);
+                linear += b.linear * b.weight;
+                weight += b.weight;
+                if (!favor_tone) {
+                    srgb += b.srgb * (2 / b.area);
+                    mix += 2 / b.area;
+                }
+            }
+            const auto& tile = box(i, 2);
+            float best = 0;
+            auto chosen = old;
+            for (std::size_t a = 0; a < colors.size(); ++a) {
+                if (a == old) continue;
+                const auto d = rgb[a] - rgb[old];
+                // Limit drift in the 8x8 mean, signed luma steps to
+                // neighbors, and the unfiltered color at this pixel.
+                if (std::abs(luma_of(tile.srgb + d)) > tile.limit ||
+                    std::abs(luma_of(gradient + d * 2)) > std::abs(luma_of(gradient)) + 0.01f ||
+                    dot(error + d, error + d) > dot(error, error) * 1.15 + 0.002)
+                    continue;
+                const auto delta = colors[a] - colors[old];
+                const auto cost = product(linear * 2 + delta * weight, delta) +
+                                  detail * product(error * 2 + gradient * 0.5f + d * 2, d) +
+                                  product(srgb * 2 + d * mix, d);
+                if (cost < best) {
+                    best = cost;
+                    chosen = static_cast<std::uint8_t>(a);
+                }
+            }
+            if (chosen == old) continue;
+            pixels[i] = chosen;
+            for (std::size_t level = 0; level < boxes.size(); ++level) {
+                auto& b = box(i, level);
+                b.linear += colors[chosen] - colors[old];
+                b.srgb += rgb[chosen] - rgb[old];
+            }
+        }
+    }
+}
+
+// Alternate hardware register moves with local reassignments. Measure
+// every candidate against the original detail limits so small losses
+// cannot accumulate over a sequence of individually favorable moves.
+void fit_small_palette(const Image& source,
+                       const dither::PrecomputedImage& image,
+                       const ssimulacra2::PrecomputedSource& ref,
+                       const std::vector<bool>& locked,
+                       const Grid& grid,
+                       std::vector<Color3f> colors,
+                       std::vector<Color3f>& palette,
+                       dither::DitherResult& output,
+                       float start) {
+    if (!(start < 99.8f)) return;
+    const auto base = detail_error(image, colors, output);
+    const auto returns = edge_returns(image, colors, output);
+    const auto rgb = color_error(image, colors, output);
+    const auto cast = neutral_cast(image, colors, output);
+    // A good 8x8 average can hide a shift in a much smaller mixture.
+    // Check the displayed 2x2 means before publishing a new best frame.
+    auto tone_error = [&](const std::vector<Color3f>& pal, const dither::DitherResult& dots) {
+        const DotImage data(image, pal);
+        const auto w = image.width;
+        auto residual = [&](std::size_t i) {
+            return data.inks[dots.indices[i]] - data.source[i];
+        };
+        std::int64_t total = 0;
+        for (std::size_t y = 0; y + 1 < image.height; y += 2)
+            for (std::size_t x = 0; x + 1 < w; x += 2) {
+                const auto i = y * w + x;
+                total += std::abs(residual(i) + residual(i + 1) + residual(i + w) +
+                                  residual(i + w + 1));
+            }
+        return total;
+    };
+    const auto tone_limit = tone_error(colors, output);
+    // A shared register change can shift a whole region's hue while
+    // improving structural similarity. Average in linear light first,
+    // then measure the distance between the two mixtures in OKLab.
+    auto mix_error =
+        [&](const std::vector<Color3f>& pal, const dither::DitherResult& dots, std::size_t side) {
+            double total = 0;
+            const auto w = image.width;
+            const auto scale = 1.f / static_cast<float>(side * side);
+            for (std::size_t y = 0; y + side <= image.height; y += side) {
+                for (std::size_t x = 0; x + side <= w; x += side) {
+                    Color3f src{}, out{};
+                    for (auto row = y; row < y + side; ++row) {
+                        for (auto i = row * w + x; i < row * w + x + side; ++i) {
+                            src += source.pixels()[i];
+                            out += pal[dots.indices[i]];
+                        }
+                    }
+                    total += static_cast<double>(std::sqrt(
+                        fma_dist_sq(linear_to_oklab(src * scale), linear_to_oklab(out * scale))));
+                }
+            }
+            return total;
+        };
+    const double small = mix_error(colors, output, 2) * 1.01;
+    const double large = mix_error(colors, output, 4) * 1.01;
+    auto frame = output;
+    float best = start;
+    float kept = start;
+    auto improves = [&](const std::vector<Color3f>& pal, const dither::DitherResult& dots) {
+        const auto e = detail_error(image, pal, dots);
+        if (e.edge_mae > base.edge_mae + 0.25f || e.edge_loss > base.edge_loss + 0.15f ||
+            e.steps > base.steps + base.steps * 3 / 100 || e.dark > base.dark + base.dark / 20 ||
+            e.blocks > base.blocks + base.blocks / 20 ||
+            edge_returns(image, pal, dots) > returns + returns / 20 ||
+            color_error(image, pal, dots) > rgb * 1.01 || neutral_cast(image, pal, dots) > cast)
+            return false;
+        const float score = score_indexed(ref, pal, dots.indices);
+        if (!(score > kept) || mix_error(pal, dots, 2) > small || mix_error(pal, dots, 4) > large)
+            return false;
+        // An intermediate frame can sacrifice 2x2 tone. Retain the best
+        // eligible result even when it is off the current search path.
+        if (score >= start + 0.2f && tone_error(pal, dots) <= tone_limit) {
+            palette = pal;
+            output = dots;
+            kept = score;
+        }
+        if (!(score > best + .01f)) return false;
+        best = score;
+        return true;
+    };
+    auto rebalance = [&](bool tone) {
+        auto dots = frame;
+        rebalance_dots(source, image, colors, dots.indices, tone);
+        if (dots.indices != frame.indices && improves(colors, dots)) frame = std::move(dots);
+    };
+    rebalance(false);
+    rebalance(true);
+    const float tick = grid.channel_step;
+    for (int pass = 0; pass < 2; ++pass) {
+        const float before = best;
+        for (std::size_t k = 0; k < colors.size(); ++k) {
+            if (k < locked.size() && locked[k]) continue;
+            for (auto step : {Color3f{tick, 0, 0}, Color3f{0, tick, 0}, Color3f{0, 0, tick}}) {
+                const auto current = linear_to_srgb(colors[k]);
+                for (float sign : {-1.f, 1.f}) {
+                    const auto next = grid.snap(
+                        color_space::srgb_to_linear((current + step * sign).clamped()));
+                    if (std::find(colors.begin(), colors.end(), next) != colors.end()) continue;
+                    auto trial = colors;
+                    trial[k] = next;
+                    if (!improves(trial, frame)) continue;
+                    colors = std::move(trial);
+                    rebalance(false);
+                }
+            }
+        }
+        if (best == before || colors.size() > 8) break;
+    }
+    rebalance(true);
+    rebalance(false);
+    if (kept == start) return;
+    output.total_error = 0;
+    for (std::size_t i = 0; i < output.indices.size(); ++i)
+        output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
+                                                                  palette[output.indices[i]]);
+}
+}  // namespace
 
 // Keep the ordinary fit as a fallback. Screen alternative starting palettes
 // with one actual dither, then pay for joint spatial fitting only once more,
@@ -1785,7 +2013,17 @@ void fit_plain(const Image& source,
         baseline = score;
     };
     try_contender();
-    refine_color_steps(source, image, ref, original, output, baseline);
+    baseline = refine_color_steps(source, image, ref, original, output, baseline);
+    if (n <= 16)
+        fit_small_palette(source,
+                          image,
+                          ref,
+                          locked,
+                          grid,
+                          std::move(original),
+                          palette.colors,
+                          output,
+                          baseline);
 }
 
 void refine_regular(const Image& source,

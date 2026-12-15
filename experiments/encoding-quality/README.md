@@ -7142,3 +7142,135 @@ byte-identical to the baseline.
 This is a development benchmark. The score is part of the selection
 rule, and the two error measures also inform pixel choices. The numbers
 do not measure viewer preference.
+
+## 2026-12-15 · Alternating palette and pixel updates at low depths
+
+The starting point was 21a59245. The fixed-palette pass above changed
+only 0.56% of displayed pixels on average across its benchmark. This
+experiment focused on automatic 4-, 8- and 16-color Amiga output.
+
+### Search
+
+I first tried alternating pixel assignments with a simultaneous
+least-squares fit of all unlocked colors on 48 prepared images. The
+objective combined pixel error with error after a 3×3 binomial blur.
+I tested sRGB, linear RGB and OKLab, with two lightness weights and
+four unfiltered pixel weights. All 24 variants lowered the mean S2
+score. The strongest of those averages was still 4.79 points below
+the baseline. Some individual scores improved at the expense of edge
+contrast or shadow texture.
+
+The retained search starts from the previous finished frame. It changes
+one hardware channel by one step and checks the actual displayed result.
+After each accepted register move, it offers the affected image another
+pixel pass. Trying a pixel pass on every proposed move was more expensive
+and gave a lower average gain in the initial sweep. For 4 and 8 colors
+the encoder can make a second pass over the registers if the first
+improved the score. At 16 colors it stops after one pass.
+
+Each pixel belongs to three aligned boxes with sides 2, 4 and 8.
+Accumulate linear RGB and sRGB errors in each box. Weight linear error
+by the inverse of the sum of source luminances plus 0.04 per pixel.
+Darker areas therefore get more weight. A detail pass includes sRGB
+mixtures, unfiltered pixel error and differences to the four neighbors.
+A second pass gives more weight to luminance and less to individual
+pixels. Both update all three mixtures as soon as a pixel changes.
+
+All candidates face the same limits relative to the original frame.
+Strong-edge error can rise by at most 0.25 brightness levels and lost
+contrast by 0.15. Total step error has a 3% allowance. Dark steps,
+8×8 tone and false edges each have 5%. Absolute RGB error has 1%.
+The color cast on near-neutral 4×4 patches must stay level or improve.
+
+The first version passed these limits but raised 2×2 brightness error
+from 3.03 to 3.09 on an eight-color ramp. The final search can explore
+such intermediate frames but only saves a result that also preserves
+or improves mean absolute brightness error over complete 2×2 boxes and
+gains at least 0.2 S2. The original contrast and shadow tests are unchanged.
+
+A separate check of the exported colors found an issue with optimizing
+the score alone. With 16 colors on `maui.jpg`, a gain of 10.69 S2 came
+with 11.9% higher mean 4×4 color error. For 8 colors on
+`electrichues02.jpg`, the increase in error was 14.6%. The final search
+limits the mean OKLab error of 2×2 and 4×4 mixtures separately to 101%
+of their starting values. These two comparisons now gain 1.20 and 3.68
+points respectively. On the same 48 small inputs, a stricter version
+allowing no increase at either scale gained 0.39 points on average,
+versus 0.88 with the 1% allowance and 0.99 with 2%.
+
+### Reproducing the comparison
+
+[small-palettes.csv](small-palettes.csv) gives the image and exact flags
+for each pair. The 48 development cases use the same 16 images as the
+earlier 160×112 sweep, at depths 2, 3 and 4. Additional cases cover
+eight OCS inputs at 320×224 and four AGA inputs at 192×128. The
+example below compares two of these images at eight colors. Use an
+executable built from 21a59245 for `$BASE`.
+
+```sh
+python3 experiments/encoding-quality/bench.py "$BASE" build/png2amiga \
+  --inputs examples/ramps.png examples/electrichues02.jpg \
+  --out build/eight-colors.json --flags --mode lores --depth 3 --width 160 --height 112
+ctest --test-dir build --output-on-failure -R 'adaptive-quantization|indexed-(channel|refill)-detail'
+```
+
+The CSV compares native pixels after undoing preview scaling. A change
+to one register affects all pixels using that index. The pixel column
+counts different displayed RGB values. The index column counts changed
+palette assignments. Mean absolute byte change averages absolute RGB
+differences over all pixels and channels, including unchanged values.
+For the OKLab columns I captured the input to the palette fitter,
+converted the preview bytes to linear RGB, averaged each image in
+aligned boxes of the indicated size, then computed mean Euclidean
+distance in OKLab. The 1×1 columns use unfiltered pixels.
+
+### Results
+
+| Palette | Cases | Higher S2 | Unchanged | Mean gain | Largest gain | RGB pixels changed | Indices changed | Time ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 4 colors | 28 | 8 | 20 | 0.80 | 17.00 | 13.8% | 0.4% | 1.088 |
+| 8 colors | 28 | 19 | 9 | 0.73 | 4.22 | 19.6% | 2.2% | 1.068 |
+| 16 colors | 28 | 14 | 14 | 0.56 | 2.01 | 11.9% | 2.3% | 1.043 |
+| All | 84 | 41 | 43 | 0.70 | 17.00 | 15.1% | 1.6% | 1.069 |
+
+No scores fell. The 43 ties had identical indices and palettes. Of
+the 41 gains, 34 changed the palette, including 27 that also changed
+indices. Mean gains were 0.88 on the small OCS cases, 0.32 on large
+OCS and 0.72 on AGA. AGA can shift a channel by just one byte, so
+a high count of changed pixels can still look subtle.
+
+The largest gain was on `makena.jpg` at four colors. Three registers
+changed, affecting 96.62% of displayed pixels, while 1.72% switched
+index. Without that outlier the mean overall gain was 0.50. At eight
+colors on `ramps.png`, 21.86% of pixels switched index and the gray
+ramp had fewer red and green speckles. This was the biggest improvement
+in blended color accuracy as well, with 15.4% lower 4×4 error.
+
+Averaging relative changes per case, mean OKLab error fell by 0.56%
+at 2×2, 0.69% at 4×4 and 1.18% at 8×8. At native pixel resolution
+it rose by 0.03%. Color error increased in 12 cases at each of the
+two guarded scales, by at most 0.62% at 2×2 and 0.98% at 4×4.
+These are development results. S2 and the guarded measures are part
+of the selection rule, and individual viewers can prefer the old colors.
+
+Each pair ran in alternating order with two pairs in flight. The table
+uses median per-pair time ratios. Total time across individual runs rose
+5.4%. Builds and tests ran concurrently, so timings are approximate.
+
+For a second timing check, I ran three alternating pairs per depth on
+`maui.jpg`, `makena.jpg` and `electrichues02.jpg` at 160×112. Each run
+reproduced the matching benchmark PNG byte for byte. The median ratio
+of the two median times per case was 1.094 across the nine cases. The
+largest was 1.406 for four-color `makena.jpg`. The WebAssembly tests
+were running in the background.
+
+All 35 selected Apple Clang tests passed. GCC 16.2 passed the extended
+adaptive quantization test. On both 21a59245 and this change, GCC
+failed the monochrome Atkinson check in `indexed-channel-detail` and
+the AGA 64 check in `indexed-refill-detail`. Excluding timing, both
+test logs matched their GCC baseline exactly.
+
+Both WebAssembly builds passed `check-wasm.mjs`, including the SIMD
+and scalar paths. Chromium passed the two preview smoke tests. The
+comparison viewer loaded the prepared input and both PNGs for all
+41 changed outputs.

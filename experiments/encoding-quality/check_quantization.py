@@ -44,6 +44,25 @@ def check(cli, api, folder):
     if max(gains) < 1:
         raise AssertionError("No material gain over the original quantizer")
 
+    # The previous automatic result on maui.jpg gained 0.21 and 0.09
+    # over the OCS seed at 8 and 16 colors. Require a larger gain with
+    # an actual ink change on at least one of these two depths.
+    improved = False
+    for depth in (3, 4):
+        before, old = render("maui.jpg", depth, quantizer="ocs-bruteforce")
+        with Image.open(preview) as png:
+            original = png.getpalette()
+        after, new = render("maui.jpg", depth, compare_api=True)
+        with Image.open(preview) as png:
+            changed = png.getpalette() != original
+        print("small palette", depth, before, after, changed)
+        if after < before or (new % 17).any():
+            raise AssertionError("Low-color search regressed or left the OCS grid")
+        if after >= before + 1 and changed and not np.array_equal(old, new):
+            improved = True
+    if not improved:
+        raise AssertionError("No gain from changing the small palette")
+
     for choice in ("pnn", "median-cut", "ocs-bruteforce"):
         render("asterix.png", 3, quantizer=choice, compare_api=True)
 

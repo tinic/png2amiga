@@ -290,6 +290,16 @@ have similar brightness. It protects faint lines in shadows and keeps
 a change only when the whole image scores higher and passes the detail
 checks. Regular OCS Extra Half-Brite diffusion uses this step too.
 
+With 4, 8 or 16 colors, the automatic Lores and Hires search then
+alternates palette changes with adjustments to the dither pattern.
+Changing one shared color can affect a large part of the picture. The
+encoder checks the resulting mixtures at 2×2, 4×4 and 8×8 pixels and
+keeps the previous image unless the score gains at least 0.2 points
+and the average brightness error in 2×2 areas stays level or falls.
+The mean color error of 2×2 and 4×4 mixtures in OKLab can rise by
+at most 1% each. Individual areas can still change hue, especially
+at four colors.
+
 For black and white it also tries shifting the threshold according to
 local contrast and alternating its position between neighboring pixels.
 This can make a checker pattern more visible in midtones. The encoder
