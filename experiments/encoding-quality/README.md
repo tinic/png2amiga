@@ -7337,3 +7337,247 @@ The table reports median wall time across six images for each grid.
 The two CLIs ran in alternating order, one process at a time. These
 timings include image loading and PNG export. Standard screens can run
 the two fits concurrently. Larger maps run sequentially to limit memory.
+
+## 2026-12-15 · Regular 32-color step contrast
+
+Start from 06192725 (encoder ec5e2782). The last web build and
+manifest passed. Reused the two full-frame HAM6 Strips results from
+full-strips-abe87528.json at width 320, Atkinson and default swaps.
+From 360bb4af to abe87528 fantasy.jpg rose 79.25 → 79.67 and
+photo.jpg 66.99 → 67.22 S2.
+
+### Inspection and first trial
+
+At 32 colors the regular Amiga search stops after luma and color
+patches. It misses the directional feedback used above and below
+that depth. On the 224×144 Floyd–Steinberg (FS) center crop of
+ramps the current score is 67.07 but strong-edge MAE is still
+4.2721. All 288 strong steps are green or red to black. Green
+is exact. The red endpoint uses (238,17,0) on every row, an
+overshoot of 8.5442 levels. Picking another dot from the same
+palette cannot supply pure red at 255.
+
+Tried moving each nonblack register to the rounded mean source RGB
+of the strong-edge pixels using it, holding assignments fixed. On
+ramps this restored both steps exactly but external SSIMULACRA2
+fell 67.01 → 63.19. The same ink covers 1,799 pixels including
+several other reds. Removing just the green component gave 67.010
+against 67.014 with edge error 1.8071, now all contrast loss.
+On digits-aa, Asterix and space3 the simultaneous refit lost
+10.51, 6.87 and 15.01 external points. Reject it. Compare
+directional scans on the actual palette and test a refit that
+accounts for the remaining pixels using each register.
+
+### Isolating individual edges
+
+Use the eight OCS FS crops at the start of [steps.csv](steps.csv).
+Measure strong horizontal and vertical steps as signed byte luma
+differences of at least 20 in the source. For each difference,
+check whether the new decoded value lies in the closed interval
+between the old decoded difference and the source. Count failures
+on individual pairs before averaging. This catches a sharp reversal
+even when mean loss and mean excess both improve.
+
+- First enable the existing twelve directional scans. Take single
+  dots and nested patches, including the stricter RGB check. Seven
+  gains and one tie, +0.188 mean internal S2. But 821 strong steps
+  moved outside the interval. Grungy gained 0.39 with loss rising
+  1.624 → 1.663. Space3 gained 0.30 with excess up 0.002.
+- Check the interval inside the shadow-protected patch selector,
+  leaving the two other trials eligible. Eight gains, +0.174 mean.
+  Still 312 violations, including 158 on chuck29. Grungy gained
+  0.39 but excess rose 0.002. The extra candidates can undo
+  individual improvements even when overall edge MAE falls.
+- Keep only interval-checked patches in this new stage. Eight
+  gains, +0.153 mean. No violations. Grungy gained 0.41, loss
+  fell 1.624 → 1.549 and excess 1.778 → 1.745. Space3 gained
+  0.14 with less overshoot and the largest dark-pair improvement
+  in the group (4.964 → 4.842). Prefer this version. It gives
+  up some S2 on Asterix and space3 compared with the first test.
+
+Tried further offline palette changes on the first directional
+ramps result (external S2 67.194). Rediffusing just the top two
+red slots with pure red and (204,0,0) gave at most 65.29 with
+exact boundaries. Moving the second slot to (221,0,0) gave at
+most 61.10. Also tried dedicating a slot to pure red, dropping
+green from the remaining red and merging a nonblack ink into
+its nearest other ink in RGB. Dropping (17,0,0) into black
+gave 67.62 with exact strong steps but erased the first red
+band and raised dark error 0.465 → 0.492. Sharing (0,0,17)
+or (0,0,34) for that band gave 65.03 or 59.31. Reject these
+options. The retained encoder reaches 67.33 internal S2 on
+ramps with dark error 0.433 and unchanged strong overshoot.
+
+### Implementation
+
+Only automatic regular Amiga indexed output with 32 entries
+gets the additional phase. Use the existing requested kernel,
+strength, clamp and serpentine setting. Compare two starting
+directions, two lightness models and three feedback settings.
+Each trial takes 1×1, 2×2 or 4×4 patches from a diffusion scan
+and checks the combined change in 8×8 tiles. Check both sides
+of every changed step, including those crossing tile boundaries
+and partial tiles. Preserve direction on weaker strokes of at
+least four levels and guard against extra contrast in shadows.
+The whole-frame tests for 8×8 tone, one-pixel returns, RGB,
+dark and all-step errors still apply. Require an improvement
+over 0.001 S2. Leave registers and the previous candidate
+intact on rejection. No new palette allocation, hardware mode
+or change to the CLI and API entry points.
+
+### Measured quality
+
+[40 baseline and trial pairs](steps.csv) on Apple Clang Release.
+Each input is RGB PNG prepared once for both CLIs with --no-scale.
+All rows use depth 5, no Copper and default tuning for the named
+kernel. Use the examples with the indicated stems. The first 32
+are 224×144 center crops without resizing or the native digits-aa
+chart from detail_fixture.py. The last eight are full images,
+resized to width 320 with Pillow Lanczos and height rounded to
+the nearest pixel at the original aspect ratio. Scores below
+are internal S2 at CLI precision. Undo display scaling before
+measuring the preview PNG against those same input bytes.
+
+| Group | Cases | Higher S2 | Ties | Mean gain |
+| --- | ---: | ---: | ---: | ---: |
+| OCS FS crops | 8 | 8 | 0 | 0.153 |
+| OCS Atkinson | 4 | 4 | 0 | 0.115 |
+| OCS Sierra Lite | 4 | 4 | 0 | 0.160 |
+| OCS Jarvis | 4 | 3 | 1 | 0.043 |
+| OCS Stucki | 4 | 3 | 1 | 0.080 |
+| AGA FS Lores and Hires crops | 8 | 8 | 0 | 0.066 |
+| OCS FS full frames | 8 | 7 | 1 | 0.063 |
+| All | 40 | 37 | 3 | 0.096 |
+
+No scores fell. Macaw and Stucki shooter kept identical pixels.
+Jarvis digits-aa changed 22 pixels with a tie at 71.49. Across
+all 441,693 strong pairs none fell outside the interval. Mean
+per-image edge error fell 6.751 → 6.691, loss 3.612 → 3.558,
+excess 3.139 → 3.133 and one-pixel return 1.693 → 1.677.
+Dark-pair error fell on 29 of the 37 images with such pairs,
+tying on eight. The mean fell 3.893 → 3.849. The two biggest
+edge gains are on ramps. With Stucki, 107 rows had dark red
+(17,0,0) on the black side of the red step. All 144 now use
+black. Contrast loss fell 3.150 → 1.807 with no overshoot and
+S2 rose 66.56 → 66.76. AGA FS loss fell 1.172 → 0.796.
+
+- No increases in mean luma step error within the digit,
+  horizontal, vertical or checker regions including their
+  shadow bands across the six chart tests. Atkinson horizontal
+  error fell 4.949 → 4.901, checker 7.130 → 7.082. The FS
+  checker in the shadows improved 4.130 → 4.098.
+- The mean 2×2 and 4×4 tone errors fell slightly but 11 and
+  16 cases respectively got worse. The largest increase at 4×4
+  was 0.013 on Jarvis space3. OCS FS ramps had higher error at
+  4×4 seams (0.680 → 0.705). FS fantasy had higher absolute
+  adjacent error (3.403 → 3.404) despite reduced return.
+  Gains on a frame need not improve every fine pattern.
+- Native crops, full inputs and decoded outputs are retained
+  locally under the ignored build directory for 06192725-steps.
+  Added strong_steps_outside_interval to details.py. It compares
+  signed gradients directly, including exact 20-level steps on
+  either axis. Verified the CSV again from saved PNGs, including
+  all region errors, and reproduced 821 and 312 violations in the
+  two rejected trials. All 16 analytical tests passed. Also ran
+  the portable CLI on a partial 95×53 crop, with zero violations.
+
+### Cost and Makena shootout
+
+Repeated the eight OCS FS crops with alternating executable order.
+Every preview matched its saved PNG byte for byte. Average child
+CPU time including startup rose 1.405 → 1.796 seconds (+27.8%).
+The new phase adds twelve scans and at most 36 patch scores.
+Compilation ran concurrently. This does not measure WASM speed.
+
+Checked the cached source SHA-1 and reproduced the cached 320×213
+target byte for byte. Ran only the two affected FS preview commands
+from tools/shootout/run.sh, skipping the duplicate IFF encodes.
+Used its psnr.py and external SSIMULACRA2. Plain five-plane output
+rose 59.61 → 59.74 and 23.22 → 23.24 dB. Best stayed at 60.56
+and 22.50 dB. Wall times rose from 3.35 and 63.76 to 12.80 and
+195.15 seconds across sessions with concurrent builds and tests.
+Updated these two [shootout rows](shootout.csv) and the README.
+Checked descending S2 order across all 35 rows, all 13 png2amiga
+results against the CSV, 22 unchanged external results and both
+the 32- and 256-color comparisons in the text.
+
+### Hardware and path verification
+
+- Replayed the exported five-plane ILBM bitplanes, checking 32
+  palette entries and no PCHG. The replay matched the CLI PNGs.
+  Separately, the native API matched every decoded pixel. OCS
+  used FS digits-aa and Asterix, Sierra Lite space3, Atkinson
+  ramps, Jarvis fantasy and Stucki shooter. All rendered OCS
+  channels were multiples of 17. AGA used FS Hires space3 and
+  Lores Asterix. The other quality rows measure decoded preview
+  images only.
+- Also replayed 95×53 partial tiles with a locked and pinned
+  magenta slot, explicit strength 0.63 and clamp 0.13, and
+  Best as separate cases. Verified the pin at (9,12). The API
+  smoke harness rejected the CLI-only --no-scale flag on the
+  first attempt. Setting the API width and height to match the
+  input gave pixel parity on all three.
+- Eleven partial ILBMs were byte-identical to baseline. Checked
+  none, Bayer 4×4, opt-checker, Riemersma, zero strength, zero
+  clamp, a reserve, a supplied palette, Sliced, four planes
+  and AGA six planes. Extended indexed-channel-detail with
+  Atkinson lettering, FS and Stucki ramps and FS grungy.
+- Reviewed all 135 survey.py configurations. Shared dispatch
+  is unchanged. Keep the previous inventory results for paths
+  outside this pass. Added a plain five-plane FS case to the
+  wrapper's WASM test. On the previously released SIMD and
+  scalar builds both produced 96×213 OCS output at 50.81 S2.
+  Checked the new JS syntax. The wrapper rebuilds and tests
+  both variants after this pass. The previous release's SIMD
+  binary had 56,002 whole bytes free under the 3.6 MiB limit.
+- Verified the current and previous preview directories against
+  the committed manifests and recomputed both asset hashes
+  (06192725 and 968531b3). Live loopback access failed from the
+  sandbox and the approval request failed. These are offline
+  checks of the last releases. Check ports 4173 and 4174 again
+  after the wrapper updates the bundles.
+- The benchmark CLI and API linked the changed Release object
+  with the previous build's other objects. Compared them with
+  a fresh CMake Release build. Both indexed_refine objects
+  matched the trial object byte for byte. Other project objects
+  differed only by the embedded version string in main and
+  cheader. Confirmed identical executable text for both programs.
+- All 38 selected CTests passed on the final binaries. CLI/API
+  smoke included palette fitting at depths 2–8, Lores and Hires
+  including interlace, Sliced and Strips Lores and CGA composite.
+  Export replay controls included regular OCS, AGA 64–256,
+  Sliced OCS, AGA and EHB, plain and Sliced HAM6/8, four-plane
+  Lores Strips, EHB and HAM6 Strips and CGA 320. Also ran the
+  indexed and Tandy detail tests. These controls establish
+  correctness separately from the five-plane quality results.
+
+### Next experiments
+
+- For 32-color OCS FS ramps try freeing a register at the blue
+  end without flattening the dark red band. The current (0,0,17)
+  slot can be approximated by a pair of (0,0,34) and black.
+  Try the actual diffusion kernel inside that band rather than
+  replacing every pixel with black. Check both incident weak
+  steps, dark-pair error and 4×4 seams before testing a pure
+  red slot. For the macaw tie, count how many otherwise valid
+  patches fail because of one bad edge. Try removing that dot
+  from the proposal before checking the rest.
+- In AGA 64–256, compare the same interval rule on bright and
+  shadow strokes. The 32-color data suggest tracking escaped
+  steps even when both loss and excess fall on average. For
+  two and four inks test paired changes that keep the sum of
+  errors within a box but shift the pattern along a weak stroke.
+- Next non-Amiga rotation from code inspection. CGA composite
+  hires in main.cpp and api.cpp ranks 15 foregrounds against
+  solid runs of 16 repeating four-bit patterns. The actual path
+  dithers four-pixel means and decodes whole scanlines, so the
+  neighboring patterns matter. It does not use the separate
+  AABB encode_line helper. Compare the three leading foregrounds
+  after whole-line decoding for old and new CGA. Test a one-cell
+  substitution with the original neighbors. Decode the exported
+  banked bitmap using its actual foreground, and measure color
+  error over four-pixel means alongside native step contrast.
+- Try the interval rule on Sliced and Strips Hires or Lores
+  where a winning frame worsened a flat flank. For HAM6/8,
+  check both edges of the span still holding a changed channel
+  and replay through the next SET or matching MODIFY.

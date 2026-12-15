@@ -107,6 +107,9 @@ for (const name of ['png2amiga', 'png2amiga-nosimd']) {
     console.log(name, file, options, r.s2)
   }
   const normal = convert(320, false)
+  // Both builds scored 50.81 before the five-plane directional search.
+  const indexed = convert(96, false, { mode: 'lores', depth: 5, dither: 'floyd-steinberg' })
+  assert.ok(indexed >= 50.8, `${name} five-plane diffusion S2 ${indexed}`)
   const small = convert(96, false)
   const best = convert(96, true)
   const sliced = convert(96, false, { copper: true, height: 64 })
@@ -130,7 +133,7 @@ for (const name of ['png2amiga', 'png2amiga-nosimd']) {
     assert.equal(raw.data.length, 51104)
     assert.ok(raw.data.subarray(0, 160).every(byte => byte === 0))
   }
-  console.log(name, { normal, small, best, sliced, ham8, hamStrips, ehbStrips, loresStrips, gba, spectrum })
+  console.log(name, { normal, indexed, small, best, sliced, ham8, hamStrips, ehbStrips, loresStrips, gba, spectrum })
   assert.ok(gba >= 89.2)
   assert.ok(normal >= 60)
   assert.ok(best >= small)

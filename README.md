@@ -889,8 +889,8 @@ The [13 png2amiga results](experiments/encoding-quality/shootout.csv)
 are from December 13–15, 2026. The other rows retain their earlier
 measurements on this input. Time covers one PNG preview encode for
 png2amiga. The AGA, plain OCS and Copper results came from different
-sessions. Both EHB Strips timings overlapped a build or tests, so
-compare times across sessions with caution.
+sessions. The png2amiga EHB Strips and 32-color runs overlapped builds
+or tests, so compare times across sessions with caution.
 
 OCS registers have **12-bit precision** (4 bits per channel). AGA and
 the general-purpose tools use **24-bit precision**. The Amiga encoders
@@ -929,8 +929,8 @@ entries between rows and Strips can also change them within a row.
 | 🟩 | png2amiga   | EHB + best (no copper)            | 23.81     | 62.70       |    49.62 |
 | 🟩 | png2amiga   | EHB (no copper)                   | 24.21     | 61.86       |     1.95 |
 | 🟪 | abc         | SHAM6 (`-floyd`)                  | 26.66     | 60.59       |     1.22 |
-| 🟧 | png2amiga   | lores d=5 + best                  | 22.50     | 60.56       |    63.76 |
-| 🟧 | png2amiga   | lores d=5                         | 23.22     | 59.61       |     3.35 |
+| 🟧 | png2amiga   | lores d=5 + best                  | 22.50     | 60.56       |   195.15 |
+| 🟧 | png2amiga   | lores d=5                         | 23.24     | 59.74       |    12.80 |
 | 🟧 | pngquant    | libimagequant 32 (`--speed 1`)    | 26.08     | 51.14       |     0.48 |
 | 🟩 | ham_convert | EHB (`dither_fs`)                 | 25.82     | 49.68       |     6.06 |
 | 🟧 | ham_convert | ocs32 (`dither_fs`)               | 24.42     | 37.70       |     6.08 |
@@ -943,7 +943,7 @@ entries between rows and Strips can also change them within a row.
 | 🟧 | gifsicle    | 32 (`--dither floyd-steinberg`)†  | 20.84     | 15.70       |     0.18 |
 
 † These entries use unconstrained palettes. At 32 colors,
-plain png2amiga scores 59.61 SSIMULACRA2 and 23.22 dB PSNR,
+plain png2amiga scores 59.74 SSIMULACRA2 and 23.24 dB PSNR,
 compared with 51.14 and 26.08 dB for pngquant. At 256 colors, png2amiga
 AGA Best scores 87.86 and 29.32 dB,
 compared with 80.13 and 33.61 dB for pngquant.

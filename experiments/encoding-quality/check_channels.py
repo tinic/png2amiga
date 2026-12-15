@@ -126,14 +126,22 @@ def check(cli):
                 or regions["vertical"] > 5.66):
             raise AssertionError("Hires dot exchanges lost vertical or checker detail")
 
-        def crop_errors(name, depth, mode="lores"):
+        # At five planes Atkinson used to give 7.13 checker error and
+        # 1.71 return. Check the weak strokes as well as the strong steps.
+        s2, errors, regions, _ = render("lores", 5, "--dither", "atkinson")
+        if (s2 < 72.55 or errors["edge_return"] > 1.70 or errors["edge_mae"] > 7.11
+                or regions["checker"] > 7.11 or regions["horizontal"] > 4.93
+                or regions["dark_digits"] > 3.31):
+            raise AssertionError("Five-plane Atkinson lost repeated or near-black strokes")
+
+        def crop_errors(name, depth, mode="lores", *flags):
             examples = Path(__file__).resolve().parents[2] / "examples"
             with Image.open(examples / name) as image:
                 x, y = (image.width - 224) // 2, (image.height - 144) // 2
                 crop = image.crop((x, y, x + 224, y + 144)).convert("RGB")
             crop.save(path)
             score = encode(cli, path, preview, ["--mode", mode, "--depth", str(depth),
-                                                "--no-scale"])
+                                                "--no-scale", *flags])
             with Image.open(preview) as image:
                 decoded = native(np.array(image.convert("RGB")), crop.height, crop.width)
             return score["s2"], metrics(np.array(crop), decoded)
@@ -162,6 +170,27 @@ def check(cli):
         if (s2 < 1.15 or errors["loss"] > 17.5 or errors["excess"] > 0.01
                 or errors["dark_mae"] > 3.5 or errors["tone2"] > 3.07):
             raise AssertionError("Eight-color ramp lost contrast or shadow texture")
+
+        # The strong red step still overshoots. A palette trial eliminated
+        # that error by turning the first dark red band black.
+        s2, errors = crop_errors("ramps.png", 5)
+        if (s2 < 67.2 or errors["dark_mae"] > 0.45 or errors["gradient_mae"] > 0.8
+                or errors["excess"] > 4.28 or errors["loss"] > 0.01):
+            raise AssertionError("Five-plane ramp lost texture or step contrast")
+
+        # Stucki put dark red on the black side of 107 of 144 steps.
+        # The original scan lost 3.15 levels and scored 66.56.
+        s2, errors = crop_errors("ramps.png", 5, "lores", "--dither", "stucki")
+        if (s2 < 66.65 or errors["loss"] > 1.9 or errors["excess"] > 0.01
+                or errors["adjacent_mae"] > 0.01 or errors["dark_mae"] > 0.47):
+            raise AssertionError("Five-plane Stucki lost contrast at the ramp boundary")
+
+        # Using only the frame guard raised loss from 1.62 to 1.66.
+        # Protect each strong step while still improving the whole frame.
+        s2, errors = crop_errors("grungy.png", 5)
+        if (s2 < 85.7 or errors["loss"] > 1.59 or errors["excess"] > 1.77
+                or errors["edge_return"] > 1.72):
+            raise AssertionError("Five-plane diffusion lost strong edges or introduced ringing")
 
         # Without the return guard the higher-scoring pattern raises
         # mean return from 73.09 to 77.18 across 63 adjacent pairs.
