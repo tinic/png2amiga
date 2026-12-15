@@ -110,13 +110,13 @@ def check(cli):
                 or abs(dark["decoded"] - dark["source"]) > 0.4):
             raise AssertionError("Hires diffusion lost fine strokes")
 
-        def crop_errors(name, depth):
+        def crop_errors(name, depth, mode="lores"):
             examples = Path(__file__).resolve().parents[2] / "examples"
             with Image.open(examples / name) as image:
                 x, y = (image.width - 224) // 2, (image.height - 144) // 2
                 crop = image.crop((x, y, x + 224, y + 144)).convert("RGB")
             crop.save(path)
-            score = encode(cli, path, preview, ["--mode", "lores", "--depth", str(depth),
+            score = encode(cli, path, preview, ["--mode", mode, "--depth", str(depth),
                                                 "--no-scale"])
             with Image.open(preview) as image:
                 decoded = native(np.array(image.convert("RGB")), crop.height, crop.width)
@@ -151,6 +151,18 @@ def check(cli):
         if (s2 < 13.2 or errors["edge_mae"] > 21.3 or errors["dark_mae"] > 8.3
                 or errors["edge_return"] > 6.2 or errors["seam_mae"] > 14):
             raise AssertionError("Eight-color diffusion lost shadow or edge detail")
+
+        # Before checking individual steps and aligned boxes this tied at
+        # 13.74 with 4.58 tone error and 7.79 dark-pair error.
+        if (s2 < 13.84 or errors["tone2"] > 4.56 or errors["dark_mae"] > 7.65
+                or errors["loss"] > 10.38 or errors["excess"] > 10.31):
+            raise AssertionError("Eight-color dot search lost shadow contrast or tone")
+
+        # Checking aligned boxes alone leaves 2.71 dark-pair error.
+        s2, errors = crop_errors("asterix.png", 4, "hires")
+        if (s2 < 56.05 or errors["dark_mae"] > 2.68 or errors["tone2"] > 2.49
+                or errors["edge_mae"] > 13.28 or errors["edge_return"] > 1.59):
+            raise AssertionError("Hires dot search lost fine shadow detail")
 
 
 if __name__ == "__main__":

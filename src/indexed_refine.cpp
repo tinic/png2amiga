@@ -417,6 +417,7 @@ int byte_luma(Color3f s) {
 }
 
 enum class DotAxis { horizontal, vertical, both };
+enum class DotGuard { none, blocks, strokes };
 
 struct DotSearch {
     DotAxis axis = DotAxis::both;
@@ -448,7 +449,7 @@ struct DotImage {
 // Exchange dots within an 8x8 tile, or take one dot from another
 // diffusion phase at distance zero. Only the latter can shift tile tone.
 bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const DotSearch& search,
-                   bool protect_blocks) {
+                   DotGuard guard) {
     const auto [axis, side, distance, min_contrast, phase] = search;
     const auto& [image, source, inks, rgb] = input;
     auto& dots = frame.indices;
@@ -496,13 +497,16 @@ bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const Dot
         const auto next = single ? phase->indices[i] : dots[j];
         const int gap = inks[dots[i]] - inks[next];
         if (!gap) return;
+        auto error = [&](std::size_t pixel, std::size_t index) {
+            const auto e = rgb[index] - image.image_s[pixel];
+            return std::abs(e.r) + std::abs(e.g) + std::abs(e.b);
+        };
         if (single) {
             if (std::abs(tone(i) - gap) > std::abs(tone(i))) return;
-            auto error = [&](auto index) {
-                const auto e = rgb[index] - image.image_s[i];
-                return std::abs(e.r) + std::abs(e.g) + std::abs(e.b);
-            };
-            if (error(next) > error(dots[i])) return;
+            if (error(i, next) > error(i, dots[i])) return;
+        } else if (guard == DotGuard::strokes &&
+                   error(i, next) + error(j, dots[i]) > error(i, dots[i]) + error(j, next)) {
+            return;
         }
 
         int steps = 0, edges = 0;
@@ -525,6 +529,9 @@ bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const Dot
                         return false;
                 }
                 const int delta = std::abs(after - step) - std::abs(before - step);
+                // A gain on one flank can hide a damaged hairline on the other.
+                if (guard == DotGuard::strokes && std::abs(step) >= 4 * 10000 && delta > 0)
+                    return false;
                 steps += delta;
                 if (std::abs(step) >= 20 * 10000) edges += delta;
             }
@@ -533,7 +540,7 @@ bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const Dot
         if (!check(i, j, inks[next]) || (!single && !check(j, i, inks[dots[i]])) || edges > 0 ||
             steps > 0)
             return;
-        if (protect_blocks) {
+        if (guard != DotGuard::none) {
             // An improvement over overlapping windows can still spoil a
             // repeated 2x2 pattern. Compare the affected aligned boxes too.
             // The one-pixel margin guarantees both boxes are complete.
@@ -1136,7 +1143,7 @@ void refine_regular(const Image& source,
         if (best > start) update_error();
     };
 
-    auto refine_dots = [&] {
+    auto refine_dots = [&](DotGuard guard) {
         if (search != RegularSearch::indexed && !msx2) return;
         const auto start = best;
         const bool mono = colors.size() == 2;
@@ -1150,7 +1157,7 @@ void refine_regular(const Image& source,
         auto attempt = [&](DotSearch options, int passes = 1) {
             auto trial = mono ? original : output;
             for (int pass = 0; pass < passes; ++pass) {
-                if (!exchange_dots(input, trial, options, msx2)) break;
+                if (!exchange_dots(input, trial, options, guard)) break;
                 const auto error = detail_error(precomputed, colors, trial);
                 if (error.preserves(*patch_limit) && preserves_steps(error) &&
                     preserves_returns(trial) &&
@@ -1237,7 +1244,7 @@ void refine_regular(const Image& source,
         refine_patches(Patches::luma);
         refine_patches(Patches::color);
         refine_patches(Patches::nested);
-        refine_dots();
+        refine_dots(DotGuard::none);
         return;
     }
 
@@ -1561,7 +1568,10 @@ void refine_regular(const Image& source,
     // channel fit could reverse the ordering of two nearby levels.
     if (n <= 16) {
         refine_patches(Patches::nested);
-        refine_dots();
+        refine_dots(msx2 ? DotGuard::blocks : DotGuard::none);
+        // Start from the finished Amiga pattern. Recheck aligned 2x2
+        // tone, individual strokes and the colors of both dots locally.
+        if (search == RegularSearch::indexed) refine_dots(DotGuard::strokes);
     }
 }
 }  // namespace png2amiga::palette_pairs

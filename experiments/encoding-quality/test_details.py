@@ -129,6 +129,20 @@ class DetailTests(unittest.TestCase):
         out[8] = out[:, 16] = 255
         self.assertEqual(metrics(ref, out)["block_mae"], 8)
 
+    def test_aligned_tone_separates_checker_and_tile_bias(self):
+        ref = gray([[100] * 9] * 5)
+        out = ref.copy()
+        out[:4, :2] = 80
+        out[:4, 2:4] = 120
+        out[:4, 4:8:2] = 110
+        out[:4, 5:8:2] = 90
+        out[4] = out[:, 8] = 255
+        m = metrics(ref, out)
+        self.assertEqual(m["tone2"], 10)
+        self.assertEqual(m["tone4"], 0)
+        self.assertIsNone(m["block_mae"])
+        self.assertIsNone(metrics(ref[:1], out[:1])["tone2"])
+
     def test_rgb_error_is_per_channel_and_signed_before_subtraction(self):
         ref = gray([[0, 255]])
         out = ref.copy()

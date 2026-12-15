@@ -49,10 +49,13 @@ def metrics(source, decoded):
     def mean(values):
         return round(float(values.mean()) / scale, 5) if values.size else None
 
-    def blocks(a):
-        # Compare means of complete, disjoint 8x8 blocks only.
-        h, w = (n // 8 for n in a.shape)
-        return a[:8 * h, :8 * w].reshape(h, 8, w, 8).mean(axis=(1, 3))
+    residual = out - ref
+
+    def tone(side):
+        # Opposing errors cancel only inside the same complete, aligned box.
+        h, w = (n // side for n in residual.shape)
+        boxes = residual[:side * h, :side * w].reshape(h, side, w, side)
+        return mean(abs(boxes.mean(axis=(1, 3))))
 
     # On either side of a strong edge, measure the next nearly flat
     # step. A return toward the opposite side can flag a one-pixel halo,
@@ -70,7 +73,7 @@ def metrics(source, decoded):
     adjacent = np.concatenate(adjacent)
     # Include the transition into a partial patch. Compare the slope
     # across each 4x4 boundary with the source, including flat areas.
-    seams = np.concatenate([np.diff(out - ref, axis=i).swapaxes(i, 0)[3::4].ravel()
+    seams = np.concatenate([np.diff(residual, axis=i).swapaxes(i, 0)[3::4].ravel()
                             for i in (0, 1)])
 
     return dict(edges=int(edge.sum()), edge_mae=mean(abs(directed)),
@@ -78,8 +81,9 @@ def metrics(source, decoded):
                 adjacent_pairs=int(adjacent.size), adjacent_mae=mean(abs(adjacent)),
                 edge_return=mean(np.maximum(-adjacent, 0)), seam_mae=mean(abs(seams)),
                 gradient_mae=mean(abs(delta)), dark_pairs=int(dark.sum()),
-                dark_mae=mean(abs(delta[dark])), block_mae=mean(abs(blocks(ref) - blocks(out))),
-                rgb_mae=round(float(np.abs(source.astype(float) - decoded).mean()), 5))
+                dark_mae=mean(abs(delta[dark])), block_mae=tone(8),
+                rgb_mae=round(float(np.abs(source.astype(float) - decoded).mean()), 5),
+                tone2=tone(2), tone4=tone(4))
 
 
 def main():
