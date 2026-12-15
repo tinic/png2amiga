@@ -45,6 +45,11 @@ def check(cli):
                 or checker["reversed_fraction"] > 0.084
                 or checker["correct_fraction"] < 0.373):
             raise AssertionError("Monochrome Atkinson lost checker or digit detail")
+        # Before the 4x4 exchanges the vertical error was 110.91 and
+        # aligned 2x2 tone error was 23.89. Watch excess contrast too.
+        if (regions["vertical"] > 110.8 or errors["tone2"] > 23.85
+                or errors["excess"] > 92.35):
+            raise AssertionError("Atkinson dot exchanges lost thin verticals or tone")
 
         # Four inks scored 6.99 before matching patch color, with
         # 2.75 block error and 11.93 return on the flat side of edges.
@@ -63,6 +68,7 @@ def check(cli):
         # 43.98% of midtone checker steps in the right direction.
         s2, errors, regions, contrast = render("lores", 2, "--dither", "sierra-lite")
         if (s2 < 7.7 or errors["edge_return"] > 11.56 or errors["loss"] > 22.05
+                or errors["excess"] > 23.36
                 or contrast["checker"]["correct_fraction"] < 0.443
                 or contrast["digits"]["reversed_fraction"] > 0.022
                 or regions["dark_horizontal"] > 7.07):
@@ -87,6 +93,11 @@ def check(cli):
                 or contrast["vertical"]["correct_fraction"] < 0.624
                 or contrast["checker"]["correct_fraction"] < 0.614):
             raise AssertionError("Eight-color diffusion flattened or reversed strokes")
+        # The previous winner gave 12.55 on horizontal lines, 4.54
+        # return and 15.67 on the checker. Limit the checker trade-off.
+        if (regions["horizontal"] > 12.5 or errors["edge_return"] > 4.51
+                or regions["checker"] > 15.75 or errors["dark_mae"] > 5.92):
+            raise AssertionError("Directional diffusion lost small strokes or shadow detail")
 
         # Stucki originally gave 13.12 horizontal error. Without the
         # dark contrast guard the eight-level lines overshoot to 8.29.
@@ -109,6 +120,11 @@ def check(cli):
                 or contrast["dark_checker"]["correct_fraction"] < 0.355
                 or abs(dark["decoded"] - dark["source"]) > 0.4):
             raise AssertionError("Hires diffusion lost fine strokes")
+        # The previous Hires pattern had 6.46 dark checker error
+        # and 7.85 strong-edge error across the fixture.
+        if (regions["dark_checker"] > 6.44 or errors["edge_mae"] > 7.84
+                or regions["vertical"] > 5.66):
+            raise AssertionError("Hires dot exchanges lost vertical or checker detail")
 
         def crop_errors(name, depth, mode="lores"):
             examples = Path(__file__).resolve().parents[2] / "examples"
@@ -132,6 +148,8 @@ def check(cli):
         if (s2 < -73 or errors["edge_return"] > 25 or errors["dark_mae"] > 14.7
                 or errors["block_mae"] > 10.04):
             raise AssertionError("Monochrome ramp dot placement regressed")
+        if (s2 < -72.25 or errors["tone2"] > 23 or errors["dark_mae"] > 14.5):
+            raise AssertionError("Monochrome ramp texture or local tone regressed")
 
         # Single-dot replacements improve tone inside the ramps. The
         # previous eight-color result scored -0.09 with 1.90 block error.
@@ -139,6 +157,11 @@ def check(cli):
         if (s2 < 0.4 or errors["block_mae"] > 1.86 or errors["loss"] > 18.8
                 or errors["edge_return"] > 0.01):
             raise AssertionError("Eight-color ramp tone or boundary regression")
+        # The prior pattern scored 0.74 with 18.74 loss and zero excess.
+        # Require the step itself to improve along with the frame score.
+        if (s2 < 1.15 or errors["loss"] > 17.5 or errors["excess"] > 0.01
+                or errors["dark_mae"] > 3.5 or errors["tone2"] > 3.07):
+            raise AssertionError("Eight-color ramp lost contrast or shadow texture")
 
         # Without the return guard the higher-scoring pattern raises
         # mean return from 73.09 to 77.18 across 63 adjacent pairs.

@@ -6055,3 +6055,292 @@ including startup. Other tests and compilation ran concurrently.
   Lores Asterix and Strips EHB space3. For HAM6/8 account for
   changes through each channel's next overwrite. Recheck both
   live comparison URLs after the wrapper refresh.
+
+## 2026-12-15 · Overlapping tone windows in regular Amiga diffusion
+
+Start at 138118da (encoder 1d0e1a7c). Prior web build and push
+finished. Reuse the saved HAM6 Strips measurements from
+full-strips-abe87528.json. At width 320 with Atkinson and default
+swaps, fantasy.jpg rose 79.25 → 79.67 S2 and photo.jpg rose
+66.99 → 67.22 from 360bb4af to abe87528.
+
+### Inspection and plan
+
+The regular monochrome search ends after exchanges scored on
+squared box residuals. Four through sixteen colors also have
+a final pass checking individual strokes and aligned 2×2 tone.
+When dots move inside one aligned box, that box cannot distinguish
+their placements. Compare the sum of absolute tone errors over
+all overlapping 2×2 windows touching either dot. Keep shared
+windows unchanged and test aligned boxes separately. Start from
+the shipped pattern and retain the same inks in each 8×8 tile.
+
+### Development trials
+
+Use the digit fixture and 224×144 center crops of Asterix,
+space3 and ramps with Floyd–Steinberg (FS). Repeat all but
+ramps with Atkinson at one plane, Sierra Lite at two, Stucki
+at three and Jarvis at four. Use Hires for four-plane FS
+and Lores elsewhere. Reuse the decoded winners and CLI scores
+in dot-exchange-detail.csv and stroke-tone-detail.csv, checking
+the saved ILBM replay, source and metrics. Later changes to
+regular AGA above 32 colors, Tandy, Thomson and Mode 7 left
+these encodes alone. Test Release CLI variants on those sources.
+
+- Require a strict drop in summed incident step error, no
+  increase in any step error at source contrast ≥4 and no
+  increase in absolute tone error summed over all overlapping
+  2×2 windows. Keep the aligned test as well. Horizontal,
+  vertical and combined nearest-neighbor sweeps changed just
+  eight dots on Jarvis space3, 42.08 → 42.09 S2. All other
+  27 decoded patterns were identical.
+- Try both diagonals, horizontal and vertical, each at offsets
+  1, 2 and 3 within 8×8 tiles. Nine patterns changed and four
+  improved at two decimals, +0.0021 mean. Hires space3 rose
+  46.75 → 46.78 while strong-edge error fell 12.350 → 12.338.
+  Of 26 recovered axial directions at source steps of at least
+  four, 24 were flat and two reversed. Another 21 reversals
+  went flat. No correct step lost its direction. Only one dark
+  direction recovered. All nine changed frames improved aligned
+  2×2 tone, but four regressed on 4×4, by up to 0.0219. Test
+  all pairs inside 4×4 tiles to keep those means exact.
+- All eligible pairs inside aligned 4×4 tiles, then horizontal
+  and vertical pairs separately, up to two sweeps per group.
+  Twelve changed patterns, six rounded wins, +0.0046 mean on
+  28. All 4×4 means unchanged. Of 57 newly correct directions
+  nine were dark. Another 34 reversed steps became flat. No
+  individual step of at least four lost accuracy. Atkinson
+  one-plane vertical error fell 110.912 → 110.702 and checker
+  error fell 116.305 → 116.190. The weak dark lines on black
+  still have no white dots to move.
+- For depths 2–4 also try the 12 AGA directional scans. In
+  isolation, taking one dot at a time with the overlapping
+  guard gave three wins in 21 and +0.0233 mean. Eight-color
+  ramps alone supplied 0.47 of the 0.49 total gain. No
+  increase on any measured stroke of four or more, but all
+  59 removed reversals became flat. No new correct directions.
+- Take groups of dots from those scans using the AGA nested
+  patch search instead. Also +0.0233 mean but 15 wins,
+  536 newly correct directions, 139 reversals made flat and
+  541 steps with greater absolute error. Strong-edge MAE fell
+  0.100 on average. On Sierra Lite four-color digits, loss
+  fell 21.898 → 21.755 but excess rose 23.276 → 23.416. Test
+  the stricter local RGB and overshoot rule used on Tandy.
+- Using only the stricter patch rule at depths 2–4 yielded
+  12/21 wins and +0.0095 S2 mean. No frame increased excess,
+  but only one four-color score improved. Standalone Hires
+  Asterix now gained 0.01, a tie with the other patch rule.
+- Taking directional single dots and then running the same
+  scans again for patches, plus varying monochrome feedback,
+  gave 16/28 wins and +0.0379 mean. Sierra Lite still gained
+  too much excess. Try 4×4 exchanges first, then take singles
+  and strict patches from each scan together. 18/28 wins,
+  +0.0339 mean, but only 62 newly correct directions versus
+  525 in the preceding trial. Retain both patch rules as
+  candidates with a whole-frame contrast check.
+
+### Retained search
+
+- Only regular Amiga indexed diffusion with two through sixteen
+  colors gets the additional search. Both CLI and API use
+  refine_regular. Preserve the previous winner and its palette.
+  Try all pairs within each 4×4 tile as above. Skip the outer
+  pixel margin. Score up to two passes per group. Each accepted
+  swap preserves ink counts and 4×4 tone, including partial
+  tiles. Each overlapping 2×2 sum is evaluated against the
+  current dots. Windows containing both dots cancel exactly.
+  The guard is on total absolute error, so some windows can
+  still get worse. Keep all previous stroke and RGB checks.
+- Next diffuse using the requested kernel, clamp, strength
+  multiplier and serpentine setting. Try both starting phases.
+  Black and white try luma gains of 0.85 and 1, a midpoint
+  picker with decision feedback of 0.25, 0.75 or 1.4, edge
+  attenuation 512 and the existing 1.5 detail and 0.15 phase
+  offsets. The offset affects only the decision. At four to
+  sixteen colors reuse the AGA directional scans with separate
+  lightness feedback. Evaluate single replacements on 2×2 and
+  4×4 squared residuals with the new 2×2 guard. Singles must
+  also preserve or improve the affected 8×8 mean error.
+- Reuse each scan for 1×1, 2×2 and 4×4 patches checked together
+  inside 8×8 tiles. At four through sixteen colors try strict
+  RGB and overshoot protection first. Then on all four depths
+  protect shadow overshoot and step direction. Neither patch
+  rule can flatten or reverse a correct axial step of at least
+  four levels or reverse a flat one. Patch changes can alter
+  tile means. Use compare_patches for both stages of patch
+  selection, including the existing nested searches.
+- Require more than 0.001 S2 improvement per accepted frame.
+  Recheck strong-edge, dark, all-step, one-pixel return and
+  8×8 tone errors against the start of each search. On the
+  directional scans limit mean loss and excess increases to
+  0.1 byte each relative to the exchange winner. Reject a
+  frame if RGB error increases against the current pattern.
+  No new palette or exported format, no new web settings.
+
+### Checks and scope
+
+- The 15 analytical metrics tests passed. The 16 byte controls
+  on a 96×59 partial fixture matched the baseline IFF exactly.
+  Checked four planes with none, Bayer 4×4, opt-checker, Gilbert,
+  zero clamp, zero strength, reserved slots, supplied palette and
+  Sliced. Also checked 32-color Lores, AGA 64/128/256, HAM6,
+  HAM8 and EHB. For AGA Hires, Lores interlace and Hires
+  interlace, replayed ILBM against the native API with explicit
+  lock, pin, Atkinson, strength 0.67 and clamp 0.055.
+- Both SIMD and scalar Emscripten Release compiles passed for
+  indexed_refine.cpp. Unlinked objects grew 9,396 and 10,684
+  bytes. The previous SIMD binary has 74,204 bytes of room at
+  3.6 MiB. Leave the allowance alone pending the release link.
+- No affected Makena paths. The table starts at five planes
+  for ordinary indexed and has no small-palette row. Checked
+  all 35 rows for S2 order, all 13 png2amiga entries against
+  shootout.csv, all 22 external rows and both pngquant text
+  comparisons. No new shootout or duplicate export timings.
+- Recomputed the hashes for both comparison snapshots at
+  138118da and f612a4c4. Both match the committed manifests.
+  HTTP to ports 4173 and 4174 was blocked in the sandbox and
+  the approval request failed. The wrapper builds, checks and
+  publishes the production bundles and refreshes the local
+  comparisons after this handoff. Live URL checks after the
+  refresh are pending.
+
+### Measured quality and exported hardware replay
+
+[48 native pairs](window-detail.csv) include the 28 development
+cases. Add chuck29, grungy, fantasy and shooter with FS at each
+depth and chuck29 with the other four kernels. For each source
+check RGB against the generated fixture or opaque center crop
+and use the identical 224×144 PNG without scaling. Decode the
+new CLI ILBM with check_amiga_export_replay.py, comparing every
+pixel to api_pipeline_smoke with matching dimensions and tuning.
+Also replay the saved baselines and check CMAP equality across
+builds. All 48 pairs matched. Score the replay-verified native
+pixels with --score-vs and details.py. Kept the sources, both
+native PNGs and exports locally under the ignored
+build/encoding-quality/138118da-boxes directory.
+
+Means below are changes, including ties. S2 is higher-is-better.
+The other columns are byte luma errors. Edge measures axial
+steps of at least 20 levels. Return measures movement back toward
+the opposite side on a nearly flat flank and can include dither
+noise. Dark means include only the 36 crops with at least 100
+pairs under 32. Tone errors use complete aligned boxes.
+
+| Planes | S2 wins / cases | ΔS2 | Edge | Loss | Excess | Dark | Return | Tone 2×2 | Tone 4×4 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 4 / 12 | +0.0158 | −0.0067 | −0.0091 | +0.0024 | −0.0341 | −0.0163 | −0.0638 | −0.0007 |
+| 2 | 9 / 12 | +0.0358 | −0.0092 | −0.0261 | +0.0169 | −0.0790 | −0.0365 | −0.0085 | −0.0002 |
+| 3 | 12 / 12 | +0.1075 | −0.1735 | −0.1725 | −0.0009 | −0.0408 | −0.0297 | −0.0075 | −0.0069 |
+| 4 | 11 / 12 | +0.0642 | −0.0303 | −0.0123 | −0.0180 | −0.0267 | −0.0363 | −0.0038 | −0.0028 |
+| All | 36 / 48 | +0.0558 | −0.0549 | −0.0550 | +0.0001 | −0.0452 | −0.0297 | −0.0209 | −0.0027 |
+
+- No rounded S2 loss. 40 patterns changed. The 20 additional
+  pairs gave 16 wins, +0.0765 mean. Across all 44 non-ramps
+  crops the gain was 0.0436. Strong-edge error fell on 34 and
+  return fell on 31, neither increased. No increase in dark
+  error, all-step error, RGB MAE or aligned 8×8 MAE. Loss rose
+  on three crops, at most 0.011 on Hires grungy. Excess rose
+  on 15, at most 0.065 on FS four-color space3. 2×2 and 4×4
+  errors rose on seven and ten images respectively, by less
+  than 0.009 each.
+- Among steps of at least four, 2,334 gained correct polarity.
+  Of these, 2,060 were flat and 274 reversed. Another 640
+  reversals became flat. No correct step lost its direction and
+  no flat step reversed. Absolute error improved on 4,547 and
+  worsened on 2,466. In shadows 26 flat steps became correct
+  and 18 reversed steps went flat. Two previously correct
+  dark steps lost some contrast, both horizontal on Stucki
+  eight-color Asterix. Starting at (177,19) and (56,33) the
+  source steps were 26.236 and 23.856. Both went from 20.614
+  to 17.000. These are the only two dark steps of at least
+  four with greater absolute error.
+- FS eight-color ramps improved 0.74 → 1.32 S2 with contrast
+  loss 18.736 → 16.906, excess and return still zero and dark
+  MAE 3.602 → 3.368. FS eight-color digits improved 13.345 →
+  13.303 and horizontal lines 12.549 → 12.414, but checker
+  error rose 15.672 → 15.696. On Stucki the checker improved
+  16.196 → 16.149 while dark digit error rose 6.160 → 6.161.
+  The two native Stucki images look very similar. Dark rows
+  are still hard to read. Sierra Lite four-color digits kept
+  the old pixels. Hires digits improved 6.034 → 6.011 and
+  dark checker error fell 6.463 → 6.417.
+- The largest adverse change was monochrome grungy. All-step
+  error improved 177.86 → 176.76 but error across 4×4 boundaries
+  rose 130.08 → 132.12. Horizontal steps crossing those boundaries
+  got 3.79 levels worse while all three other horizontal phases
+  improved. Vertical runs of at least eight identical pixels
+  increased from 80 to 90. There were no dark pairs. Retain
+  the measured improvements but follow up on this periodicity.
+
+### Full frames, runtime and builds
+
+[20 full frames](window.csv) use CLI defaults at the indicated
+mode and depth. Reuse the final scores for the same targets in
+stroke-tone.csv and the first four in dot-exchange.csv. All
+four Hires 16-color scores rose, +0.110 mean. Prior ties 0069
+and 0543 improved 23.28 → 23.37 and 26.87 → 27.00. Eight of
+eight Lores eight-color scores rose, +0.0838 mean. Three of four
+four-color frames improved, +0.0175 mean. All four monochrome
+scores tied to two decimals. Only 0069 changed pixels among
+those four. Overall 15 wins, five ties and +0.059 mean. These
+are CLI S2 scores, separate from the native hardware replay.
+
+Timed the eight fixture configurations with alternating baseline
+and candidate order, one CLI preview each. Rechecked the native
+pixels against the earlier results for both builds. Mean child
+CPU time including startup rose 1.257 → 1.729 seconds (+37.6%).
+At 1–4 planes the increases were 42%, 41%, 35% and 36%. Other
+compilation and tests ran concurrently. No WASM timing claim.
+Quality is the priority. The new pass adds at most six swap
+sweeps and twelve diffusion scans. Reusing the same phase for
+individual dots and both patch rules avoids recomputing it.
+
+The crop and full-frame trial CLI used cached Release objects
+with current snes_io.cpp and indexed_refine.cpp. Compared with
+the fresh build. The other CLI objects were identical except
+for the embedded build number in main and cheader. Linked a
+current-version CLI and API with the new object. Both executable
+text sections matched the final CMake Release rebuild. Extended
+check_channels.py on existing inputs to catch the old one-plane
+ramp and Atkinson pattern, check the Sierra Lite excess limit,
+eight-color strokes and ramps, and Hires dark checker and lines.
+
+### Inventory and next experiments
+
+- All 39 selected CTests passed, including the expanded
+  indexed-channel-detail test. CLI/API smoke included palette
+  fitting, interlace, reserves, Sliced Lores Atkinson and Hires.
+  Hardware replay included ordinary OCS and AGA 64–256, dual
+  playfield, Sliced indexed and dual playfield, plain and Sliced
+  HAM6/8, HAM6 Best, Strips Lores 1–4, EHB, HAM6 and dual
+  playfield. Also checked exact-depth Sliced zones, Tandy,
+  MSX2, Thomson, CGA 320 and GBA. No new quality claims for
+  those controls. Reviewed the 135 survey cases. Shared mode
+  dispatch did not change, so kept the previous full smoke
+  inventory and tested the affected paths directly.
+- Next rotate to Genesis H32/H40 and both shadow modes.
+  Inspection of genesis.cpp and the API shows clustering on
+  BGR333-snapped pixels followed by diffuse_cells_mirrored on
+  the actual source, excluding index zero. Keep all four lines
+  fixed. Run that same kernel with each candidate line and
+  shadow state. Score decoded 8×8 blocks with their neighboring
+  steps before flip deduplication. Test grouping identical input
+  tiles so extra patterns stay within VRAM. Replay 4bpp tiles,
+  palette lines, flips and priority from the big-endian map.
+  Compare with changing the least-used nonzero color on the
+  worst line and redithering just its tiles.
+- On regular monochrome grungy try four offsets of the 4×4
+  grid and bound the worst of four boundary phases, checking
+  runs of eight. For low-depth color try rejecting further
+  attenuation of already weak dark steps before 8×8 acceptance.
+  Start with the two Stucki Asterix coordinates above. Use a
+  second candidate protecting all 2×2 means in the nested
+  phase. Compare with the new Hires and 8-color winners.
+- Inspected refine_sliced_pixels and diffuse_strips again.
+  Both still choose one whole pattern. Mix displayed colors
+  at the same positions using the new overlapping test on
+  Sliced Lores Asterix and EHB Strips space3. Take colors from
+  the capped preview for non-EHB Sliced, preserve the masked
+  writes in Strips and replay before comparing. For HAM6/8
+  include the span to the next overwrite of each held channel.
+  Recheck both local comparison URLs after the wrapper refresh.
