@@ -5612,57 +5612,16 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
 
     Palette pal;
     std::vector<bool> locked_mask(max_colors, false);
-    // CGA-320 only: set to the 0x3D9 mode-control-2 byte the DJGPP viewer
-    // must write to match the auto-picked palette variant (bg=0 since the
-    // API layer doesn't expose --cga-bg). 0xFF means "not set".
-    std::uint8_t cga_mode_ctrl2 = 0xFF;
+    auto cga_variant = palette::CgaPalette::p1_high;
     if (amiga::is_atari_hi(mode)) {
         pal.colors = {Color3f{1.0f, 1.0f, 1.0f}, Color3f{0.0f, 0.0f, 0.0f}};
     } else if (mode == amiga::Mode::cga_640) {
         // CGA 2-color monochrome: fixed black + white.
         pal.colors = {Color3f{0.0f, 0.0f, 0.0f}, Color3f{1.0f, 1.0f, 1.0f}};
     } else if (mode == amiga::Mode::cga_320) {
-        // CGA 320x200 4-color: auto-select the hardware palette whose 4
-        // colors best cover the image. We try all four variants
-        // (p0-low green/red/brown, p0-high light-green/red/yellow,
-        //  p1-low cyan/magenta/gray, p1-high cyan/magenta/white)
-        // with the default black background and pick the one with
-        // lowest sum-of-nearest-OKLab-distance² across the image.
-        palette::CgaPalette best = palette::CgaPalette::p1_high;
-        float best_err = std::numeric_limits<float>::infinity();
-        for (auto p : {palette::CgaPalette::p0_low,
-                       palette::CgaPalette::p0_high,
-                       palette::CgaPalette::p1_low,
-                       palette::CgaPalette::p1_high}) {
-            auto pal4 = palette::cga_build_palette(p, 0);
-            std::array<color_space::OKLab, 4> pal_lab;
-            for (std::size_t i = 0; i < 4; ++i)
-                pal_lab[i] = color_space::linear_to_oklab(pal4[i]);
-            float err = 0.0f;
-            for (std::size_t y = 0; y < image->height(); ++y) {
-                for (std::size_t x = 0; x < image->width(); ++x) {
-                    auto lab = color_space::linear_to_oklab((*image)[x, y]);
-                    float d_best = std::numeric_limits<float>::infinity();
-                    for (auto& entry : pal_lab) {
-                        float dL = lab.L - entry.L;
-                        float da = lab.a - entry.a;
-                        float db = lab.b - entry.b;
-                        float d = color_space::fma_dist_sq(dL, da, db);
-                        if (d < d_best) d_best = d;
-                    }
-                    err += d_best;
-                }
-            }
-            if (err < best_err) {
-                best_err = err;
-                best = p;
-            }
-        }
-        auto pal4 = palette::cga_build_palette(best, 0);
+        cga_variant = palette_pairs::nearest_cga(*image, 0);
+        const auto pal4 = palette::cga_build_palette(cga_variant);
         pal.colors.assign(pal4.begin(), pal4.end());
-        // Encode picked variant into the hardware 0x3D9 byte: bit5 = palette
-        // select (p0/p1), bit4 = intensity (low/high), bits 0-3 = bg (= 0).
-        cga_mode_ctrl2 = static_cast<std::uint8_t>(static_cast<int>(best) << 4);
     } else if (user_pal) {
         auto loaded = load_user_palette(options);
         if (!loaded) return std::unexpected{loaded.error()};
@@ -5841,6 +5800,13 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
         dither_result = dither::apply(*image, pal_span, dith);
     }
 
+    if (mode == amiga::Mode::cga_320 && !options.match_range && !has_transparency &&
+        !tile_active && reserve_count == 0 && effective_locks.empty() && effective_pins.empty() &&
+        !user_pal) {
+        cga_variant = palette_pairs::refine_cga(
+            *image, pal.colors, dither_result, dith, cga_variant, 0);
+    }
+
     // Apply pin-index swaps (post-quantization, post-dither).
     if (!options.pins.empty()) {
         auto pin_result = palette_locks::apply_pins(
@@ -5855,8 +5821,10 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
     // DPF is also skipped here because the expansion below shifts the
     // palette into the upper registers; sorting first then expanding
     // would mis-align lock indices vs the shifted palette layout.
-    // Preserve fixed IRGB and supplied EGA/VGA register order.
-    if (!amiga::is_ham(mode) && !use_dpf && !amiga::is_vga(mode) && !amiga::is_ega(mode)) {
+    // CGA 320 hardware interprets each packed index in fixed slot order.
+    // Preserve that order and fixed IRGB and supplied EGA/VGA registers.
+    if (!amiga::is_ham(mode) && !use_dpf && !amiga::is_vga(mode) && !amiga::is_ega(mode) &&
+        mode != amiga::Mode::cga_320) {
         palette_locks::sort_by_brightness(
             pal.colors, locked_mask, dither_result.indices, pal.colors.size());
         pal_span = std::span<const Color3f>(pal.colors);
@@ -5922,7 +5890,9 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
             if (tmask[i]) result.rendered.pixels()[i] = Color3f{0, 0, 0};
     }
     result.finalize_psnr(*image, dither_result.total_error);
-    result.cga_mode_ctrl2 = cga_mode_ctrl2;
+    // 0x3D9 bits 5 and 4 select palette and intensity. API background is black.
+    if (mode == amiga::Mode::cga_320)
+        result.cga_mode_ctrl2 = static_cast<std::uint8_t>(static_cast<int>(cga_variant) << 4);
     if (tile_active) {
         auto cropped = tile_crop_result(result, tile_w, tile_h, depth, bp_layout);
         if (!cropped) return std::unexpected{cropped.error()};

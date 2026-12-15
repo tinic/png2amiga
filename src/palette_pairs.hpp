@@ -80,6 +80,16 @@ inline bool regular_diffusion(const dither::Settings& settings) {
 
 enum class RegularSearch { indexed, ehb, guarded, fixed_pattern };
 
+// CGA 320 uses fixed hardware slots. Keep the nearest-color choice
+// as the starting point for the automatic diffusion search.
+palette::CgaPalette nearest_cga(const Image& source, std::uint8_t background);
+palette::CgaPalette refine_cga(const Image& source,
+                               std::vector<Color3f>& colors,
+                               dither::DitherResult& output,
+                               const dither::Settings& settings,
+                               palette::CgaPalette initial,
+                               std::uint8_t background);
+
 // CPC Plus Mode 2 has two independently programmable RGB444 inks.
 void refine_two_inks(const Image& source,
                      std::vector<Color3f>& colors,

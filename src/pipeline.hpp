@@ -259,7 +259,8 @@ inline Result<Image> render_plain_preview(const bitplane::BitplaneData& planes,
                                           std::span<const Color3f> palette,
                                           amiga::Mode mode,
                                           amiga::Chipset chipset) {
-    if (amiga::is_stf(mode) || amiga::is_vga(mode) || amiga::is_ega(mode))
+    if (amiga::is_stf(mode) || amiga::is_vga(mode) || amiga::is_ega(mode) ||
+        mode == amiga::Mode::cga_320)
         return bitplane::render(planes, palette);
     return render_preview(planes, palette, /*is_ham=*/false, /*is_lace=*/false, chipset);
 }

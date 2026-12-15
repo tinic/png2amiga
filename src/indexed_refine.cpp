@@ -726,6 +726,105 @@ double color_error(const dither::PrecomputedImage& image,
     return total;
 }
 
+palette::CgaPalette nearest_cga(const Image& source, std::uint8_t background) {
+    using P = palette::CgaPalette;
+    auto best = P::p1_high;
+    float least = std::numeric_limits<float>::infinity();
+    for (auto variant : {P::p0_low, P::p0_high, P::p1_low, P::p1_high}) {
+        const auto inks = palette::cga_build_palette(variant, background);
+        std::array<OKLab, 4> labs;
+        for (std::size_t k = 0; k < inks.size(); ++k)
+            labs[k] = linear_to_oklab(inks[k]);
+        float error = 0;
+        for (auto pixel : source.pixels()) {
+            const auto lab = linear_to_oklab(pixel);
+            float distance = std::numeric_limits<float>::infinity();
+            for (auto ink : labs)
+                distance = std::min(distance, fma_dist_sq(lab, ink));
+            error += distance;
+        }
+        if (error < least) {
+            least = error;
+            best = variant;
+        }
+    }
+    return best;
+}
+
+palette::CgaPalette refine_cga(const Image& source,
+                               std::vector<Color3f>& colors,
+                               dither::DitherResult& output,
+                               const dither::Settings& settings,
+                               palette::CgaPalette initial,
+                               std::uint8_t background) {
+    if (!regular_diffusion(settings) || colors.size() != 4) return initial;
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), source.width(), source.height());
+    float best = score_indexed(ref, colors, output.indices);
+    if (!(best < 100)) return initial;
+    const float start = best;
+    dither::PrecomputedImage image;
+    image.build(source);
+    const auto limit = detail_error(image, colors, output);
+    const auto returns = edge_returns(image, colors, output);
+    const auto rgb_limit = color_error(image, colors, output);
+    using P = palette::CgaPalette;
+    // All candidates must preserve detail against the same original frame.
+    // In particular a different set of inks can reduce loss by introducing
+    // excess contrast or replace a neutral gradient with a color cast.
+    auto chosen = initial;
+    for (auto variant : {P::p0_low, P::p0_high, P::p1_low, P::p1_high}) {
+        const auto inks = palette::cga_build_palette(variant, background);
+        const std::vector<Color3f> pal(inks.begin(), inks.end());
+        auto consider = [&](const dither::DitherResult& trial) {
+            const auto e = detail_error(image, pal, trial);
+            if (!e.preserves(limit) || e.steps > limit.steps ||
+                e.edge_loss > limit.edge_loss + 0.1f ||
+                e.edge_mae - e.edge_loss > limit.edge_mae - limit.edge_loss + 0.1f ||
+                edge_returns(image, pal, trial) > returns || color_error(image, pal, trial) > rgb_limit)
+                return;
+            const float score = score_indexed(ref, pal, trial.indices);
+            if (!(score > best + 0.001f)) return;
+            best = score;
+            chosen = variant;
+            output = trial;
+            // Both callers retain a span over the four hardware slots.
+            std::copy(inks.begin(), inks.end(), colors.begin());
+        };
+        if (variant != initial) consider(dither::apply(source, pal, settings, &image));
+        for (float chroma : {0.25f, 1.f}) {
+            for (float gain : {1.f, 1.3f}) {
+                auto compare = [&](Decision pick) {
+                    const auto phase =
+                        diffuse(image, pal, settings, 0, chroma, false, gain, false, pick);
+                    consider(phase);
+                    // Mix patterns only within one palette. Verify the
+                    // stroke direction at both the fine and 8x8 scales.
+                    if (chosen != variant) return;
+                    for (std::size_t side : {1u, 2u, 4u}) {
+                        auto local = output;
+                        if (!select_patches<true>(image, pal, local, phase, side, true, true))
+                            continue;
+                        auto trial = output;
+                        if (select_patches<true>(image, pal, trial, local, 8, true, true))
+                            consider(trial);
+                    }
+                };
+                compare({3, 1});
+                for (float feedback : {0.5f, 1.f})
+                    compare({3, 1.4f, 0, feedback, true});
+            }
+        }
+    }
+    if (best > start) {
+        output.total_error = 0;
+        for (std::size_t i = 0; i < output.indices.size(); ++i)
+            output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
+                                                                      colors[output.indices[i]]);
+    }
+    return chosen;
+}
+
 void refine_two_inks(const Image& source,
                      std::vector<Color3f>& colors,
                      dither::DitherResult& output,

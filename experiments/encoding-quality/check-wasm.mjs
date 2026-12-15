@@ -4,11 +4,39 @@ import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+// Hardware indexes never follow a brightness sort. Decode the even/odd
+// banks with the register value emitted by the DOS viewer.
+async function checkCga(encoder) {
+  const image = new Uint8Array(await readFile('examples/ramps.png'))
+  const opts = { mode: 'cga-320' }
+  const cga = encoder.convertRGBA(image, opts)
+  const raw = encoder.convertRaw(image, opts)
+  const viewer = encoder.convertViewer(image, opts)
+  for (const result of [cga, raw, viewer]) assert.ok(!result.error, result.error)
+  const ctrl = parseInt(viewer.header.match(/outb\(0x3D9, 0x([0-9A-F]{2})\)/)[1], 16)
+  const inks = [
+    [0, 0x00a600, 0xa60000, 0xa66900], [0, 0x4cdd4c, 0xdd4c4c, 0xf3f34c],
+    [0, 0x00a6a6, 0xa600a6, 0xa6a6a6], [0, 0x4cf3f3, 0xf34cf3, 0xffffff],
+  ][ctrl >> 4]
+  assert.equal(ctrl & 15, 0)
+  assert.equal(raw.data.length, 16384)
+  assert.equal(cga.rgba.length, 320 * 200 * 4)
+  for (let y = 0; y < 200; y++) {
+    for (let x = 0; x < 320; x++) {
+      const byte = raw.data[(y & 1) * 8192 + (y >> 1) * 80 + (x >> 2)]
+      const rgb = inks[(byte >> (6 - 2 * (x & 3))) & 3]
+      const i = (y * 320 + x) * 4
+      assert.equal(cga.rgba[i] << 16 | cga.rgba[i + 1] << 8 | cga.rgba[i + 2], rgb)
+    }
+  }
+}
+
 const image = new Uint8Array(await readFile('examples/chuck29.png'))
 for (const name of ['png2amiga', 'png2amiga-nosimd']) {
   const path = resolve('build-wasm', name)
   const { default: create } = await import(pathToFileURL(path + '.js').href)
   const encoder = await create({ wasmBinary: await readFile(path + '.wasm') })
+  await checkCga(encoder)
   const convert = (width, best, options = {}) => {
     const mode = options.mode || 'ham6'
     const r = encoder.convertRGBA(image, { mode, width, best, ...options })

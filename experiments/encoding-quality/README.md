@@ -4011,3 +4011,222 @@ five planes, HAM6, HAM8 and EHB also matched on this input.
   non-Amiga pass compare CGA 320 diffused palette choices and
   guarded 640 patterns using the four saved screens first. Check
   background overrides, packed bank offsets and API control bytes.
+
+## 2026-12-14 · CGA 320 hardware palettes and diffusion
+
+Start from d2c074be (v1.122.1). The prior heartbeat yielded to
+the release. Resume its planned non-Amiga experiment on automatic
+four-color indexed output. The previous web build log ends in a
+successful manifest check.
+
+### Inspection and initial screen
+
+The CLI and API separately pick the lowest sum of squared nearest
+OKLab distances across the four hardware palettes before diffusion.
+In addition the API sorts the fixed slots by brightness and remaps
+indices after diffusion. This preserves the preview but the viewer
+cannot reorder the hardware slots. On a native Asterix center crop
+18,110 of 64,000 API indices differed from the CLI bank data.
+
+Try all four explicit palettes against automatic selection on 28
+native 320×200 screens. Use twelve Floyd–Steinberg cases and repeat
+the first four with Atkinson, Sierra Lite, Stucki and Jarvis. Decode
+the banked data at the selected palette and compare against the same
+opaque PNG. Taking the highest S2 gained 3.600 on average. All 19
+wins increased strong-edge error and return. Across all 28, edge MAE
+rose 18.871, contrast excess 17.638 and return 11.841 byte levels.
+On FS digits, S2 rose −64.24 → −62.24 but excess rose by 31.04.
+Reject unguarded palette selection. Try different amounts of
+brightness and color feedback within the requested kernel and check
+the rendered strokes before choosing a palette.
+
+### Replay and trial selection
+
+The original previews also snapped these measured CGA colors to
+the OCS RGB444 grid. For example Asterix palette 0-high displayed
+green (85,221,68) in place of (76,221,76). Its old preview reported
+−39.99 S2. The same indices on the correct palette scored −40.48.
+The screen above uses rescored bank output throughout. Checked all
+28 automatic bank files against their matching explicit variant and
+rescored the 112 unique input/kernel/variant combinations using
+the released --score-vs. Replaying the old WASM raw exports with
+the viewer's control register disagreed with 43,572 of 64,000
+preview pixels on ramps in both SIMD and scalar builds.
+
+- Keep the existing nearest-OKLab choice as the baseline and keep
+  its hardware slot order through API output. Use the fitted CGA
+  palette directly in both previews. The bank and viewer formats
+  stay unchanged. Slot 0 always uses the requested background.
+- In a development harness, compare ordinary diffusion and twelve
+  alternatives on each of the four legal palettes. Carry a quarter
+  or all of the chroma residual and 1 or 1.3 times the luma. Use
+  triple lightness weight in OKLab or approximate opsin brightness
+  with 1.4 chroma feedback and 0.5 or 1 lightness feedback. Retain
+  the specified kernel, strength, receiving clamp and scan setting.
+- Require lower S2 error (a score increase over 0.001), no increase
+  in strong-edge, all-step, dark-pair, 8×8 tone, return or absolute
+  RGB error, and at most 0.1 extra byte each of loss and excess.
+  Compare against the initial frame throughout. Whole frames alone
+  won only on ramps at two decimals. Switching from 1-low to 0-high
+  reduced edge MAE from 96.43 to 27.64.
+- With the current winning palette only, also compare individual
+  dots, 2×2 and 4×4 patches from each alternative, then check the
+  resulting 8×8 tiles. Reuse the small indexed search that protects
+  stroke direction on source steps of at least four levels. Never
+  combine indices from different palettes. This extended the gains
+  to Asterix, space3, fantasy and other images.
+
+### Measured native quality and cost
+
+[28 paired results](cga-detail.csv) compare decoded CLI banks against
+the identical unscaled 320×200 opaque input. For each natural image
+use the centered crop with offsets rounded down, saved once as PNG.
+For digits repeat detail_fixture.fixture() twice along both axes
+and take the upper left 320×200. FS uses digits, asterix, chuck29,
+space3, ramps, grungy, fantasy, shooter, macaw, photo, fantasy1 and
+lovers. Other kernels use the first four. Use default tuning in each
+case. All scores below use the released --score-vs on native RGB
+replays. Trial CLI scores agreed within 0.01. The harness difference
+on Stucki chuck29 did not reproduce with the final CLI, which gave
+identical banks and −65.74 S2.
+
+Mean changes include ties. Edge MAE, contrast loss and excess use
+axial source steps of at least 20 luma levels. Return measures
+swing back on a nearly flat flank, including dither noise. Dark
+means both endpoints below 32, omitting grungy with no such pairs.
+All errors are in byte levels.
+
+| Kernel | Wins / cases | ΔS2 | Edge | Loss | Excess | Return | All steps | 8×8 tone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FS | 9 / 12 | +0.477 | −6.108 | −3.688 | −2.420 | −0.191 | −0.730 | −0.796 |
+| Atkinson | 3 / 4 | +0.100 | −0.371 | −0.429 | +0.058 | −0.171 | −0.328 | −0.231 |
+| Sierra Lite | 2 / 4 | +0.078 | −0.406 | −0.470 | +0.064 | −0.265 | −0.383 | −0.232 |
+| Stucki | 1 / 4 | +0.043 | −0.128 | −0.150 | +0.022 | −0.024 | −0.113 | −0.075 |
+| Jarvis | 2 / 4 | +0.058 | −0.225 | −0.231 | +0.006 | −0.230 | −0.261 | −0.158 |
+| All | 17 / 28 | +0.244 | −2.779 | −1.764 | −1.016 | −0.181 | −0.468 | −0.441 |
+| Without ramps | 16 / 27 | +0.251 | −0.334 | −0.377 | +0.043 | −0.187 | −0.437 | −0.219 |
+
+- 19 changed screens and no S2 losses at CLI precision. All 19
+  reduced strong-edge MAE, loss, dark, RGB, block and all-step
+  errors. Return fell on 18 and tied on ten. Mean dark error fell
+  0.266 across 27 screens. Contrast excess rose on 16 by up to
+  0.100. FS fantasy gained 3.28 S2 with 668 changed dots. Without
+  fantasy the mean gain is 0.131. Grungy and shooter still tie.
+- On the first 224×144 of FS digits, vertical hairline error fell
+  39.33 → 39.06, dark digit error 21.70 → 21.54 and checker error
+  44.20 → 44.13. Correct checker steps rose 37.90% → 38.05%.
+  Signed checker contrast rose 24.61 → 24.95 against 30.24 in the
+  source. Dark verticals still overshoot (30.98 → 31.13 on strokes
+  of at most eight levels). The dark checker is still 87.62% flat.
+- At four levels or more, correct step directions rose 658,009 →
+  666,899 out of 1,778,903. Reversals fell 198,853 → 190,492.
+  For 244,938 dark steps, correct rose 43,749 → 44,929, with
+  reversals down 6,564 → 6,028. Of 529,819 strong steps, correct
+  rose 287,678 → 289,458 and no correct or flat step worsened.
+- Only ramps switched palettes. The green and red bands are more
+  recognizable in the native image. The blue band is largely black
+  and the gray ramp now has a yellow cast. RGB MAE on the final
+  80 columns rose 49.72 → 58.23 despite falling 7.20 overall.
+  Ramps accounts for all 1,217 lost correct directions, including
+  207 dark ones, and 124 new reversals from flat. Among its 6,600
+  eligible steps the correct count fell 2,387 → 2,287, reversals
+  fell 605 → 248 and all 400 strong steps stayed correct. Keep the
+  large edge and tone gains, but track weak steps separately when
+  comparing entire palettes.
+- Mean child CPU time for a native CLI encode and raw write rose
+  0.088 → 1.172 seconds (13.4×), median 0.087 → 1.168. These runs
+  were under build load. The alternative palettes and local checks
+  are expensive. The search is confined to CGA 320 auto diffusion.
+  Kept native targets and previews under the ignored
+  build/encoding-quality/d2c074be-cga directory with base and
+  candidate suffixes.
+
+### Held-out screens and compatibility
+
+Four additional test-suite-lores inputs use Pillow ImageOps.fit to
+center-crop and resize with Lanczos to 320×200 before saving the
+shared PNG. FS with default tuning, no further scaling. Each pair
+kept the same palette. Mean gain +0.195 S2. All four reduced loss,
+dark error, return, block and RGB error. Excess rose on three.
+
+| Input | S2 before → after | ΔEdge | ΔLoss | ΔExcess | ΔDark | ΔReturn |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0069 | −63.58 → −63.53 | −0.723 | −0.817 | +0.094 | −0.124 | −0.225 |
+| 0331 | −64.29 → −64.26 | −0.639 | −0.729 | +0.090 | −0.443 | −0.478 |
+| 0422 | −68.76 → −68.31 | −1.320 | −1.419 | +0.100 | −0.823 | −0.495 |
+| 0543 | −59.41 → −59.16 | −0.918 | −0.866 | −0.052 | −0.833 | −0.750 |
+
+- Export replay on the original 28 screens compared the API viewer's
+  0x3D9 register write and 16,384 bytes with the CLI-selected palette
+  and raw banks. Every byte matched. Independently decoded the two
+  8,192-byte banks, even rows first, 80 bytes per line, high pair
+  first. All 1,792,000 pixels matched the native API previews.
+- CLI banks on ramps stayed byte-identical to the release for none,
+  Bayer 4×4, opt-checker, Gilbert, Floyd–Steinberg OKLab, zero
+  strength, zero clamp, match-range and explicit 1-high with
+  background 6. Custom FS and Sierra Lite on space3 at 0.67
+  strength and 0.055 clamp matched API previews at background 0.
+  Replayed the CLI viewer with background 9 for both and matched
+  the CLI previews. Match-range, tile, transparency, user palettes,
+  reserves, locks and pins bypass the new diffusion search.
+- Reused all Makena scores. The shootout has no CGA rows. Checked
+  the 35 rows in descending S2 order, 13 exact CSV matches, 22
+  unchanged external results and both comparisons in the root README.
+
+### Verification and handoff
+
+- All 14 analytical tests passed. The new cga-320-replay CTest
+  checks all four explicit hardware variants at background 1, uses
+  unequal even and odd rows, and checks the CLI and API viewer
+  payloads against raw output on digits, ramps and fantasy. It also
+  limits detail loss and return. The local FS search is needed to
+  clear the fantasy score floor. Rechecked the CSV from all 56 bank
+  files and compared the prepared sources with the original crops.
+- Recomputed both local preview asset digests, including both WASM
+  variants. They matched the committed manifests at d2c074be and
+  8f032067. The sandbox blocked loopback and the approval request
+  failed, so live HTTP checks on ports 4173 and 4174 remain pending.
+  The new check-wasm.mjs comparison passed on native ramp output
+  supplied to the same decoder. The wrapper runs it on the rebuilt
+  SIMD and scalar modules after handoff. No production assets were
+  edited in this pass.
+- All 25 selected CTests passed on the final Release sources. The
+  export checks cover CGA 320, EGA 320, Lores and Hires, AGA at
+  64, 128 and 256 colors, plain and Sliced HAM6/8, and Strips in
+  Lores depths 1–4, EHB and HAM6. These are replay checks. No new
+  quality claim for Amiga modes or for the other CGA families.
+- All 135 survey.py cases passed on the 224×144 Asterix input.
+  Used the inventory and check_api_equiv.main in one Python
+  process. This checks byte-identical CLI/API previews across
+  the web mode inventory, including Sliced and Strips, AGA,
+  HAM6/8 and non-Amiga paths.
+- Ninja reported incomplete dependency data. The first build
+  overlapped source edits and linked a stale object without the
+  new CGA functions. Built both executables from the final Release
+  compile and link commands for the measurements, inventory and
+  CTests, then completed the CMake rebuild. Compared all twelve
+  file-backed Mach-O sections of each pair. Only the last digit of
+  the embedded build number changed (1373 → 1374). The machine
+  code and all other data were identical.
+
+### Next experiments
+
+- Return to regular Amiga four and eight inks. Compare adding a
+  dark ink from the missing side of a flattened stroke against
+  the best local mixture from existing inks. For each donor
+  measure 4×4 tone drift and lost weak directions separately.
+  Check the near-black verticals and checker, with Hires 16 and
+  AGA 64–256 as controls. Test the spare slot on macaw and
+  32-color ramp boundaries without repeating unaffected Makena
+  rows.
+- For CGA palette changes, rank by the number of correct minus
+  reversed steps per tone band. Include the chroma error of
+  nearly neutral 8×8 blocks. Compare the gray ramp and the
+  grungy tie. For CGA 640, test the guarded midpoint candidates
+  individually on the four saved screens. Compare the fixed
+  background before switching to the one-plane Amiga dot search.
+- In Sliced Lores Asterix and Strips EHB space3 measure changes
+  immediately across register writes separately from interior
+  steps. Test swaps using the two displayed colors at each
+  position, then replay. Include HAM6 and HAM8 boundary controls
+  where supported. Check both live comparison URLs after release.

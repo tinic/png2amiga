@@ -19,6 +19,7 @@
 //   --width <W> / --height <H>  output size (0 = mode default)
 //   --slice-changes <K>
 //   --raw-out <path>       also write EncodeState::raw_frame
+//   --viewer-out <path>    also export the API viewer for hardware replay
 //   --pal-out <path>       also write the CPC companion .pal bytes
 //   <input.png> <output.png>
 //
@@ -153,7 +154,7 @@ int main(int argc, char** argv) {
 
     api::Options opts;
     opts.mode = "lores";
-    std::string in_path, out_path, raw_out, pal_out, meta_out;
+    std::string in_path, out_path, raw_out, pal_out, meta_out, viewer_out;
     bool apply_tuning = false;
     bool dither_strength_set = false;
     bool error_clamp_set = false;
@@ -172,6 +173,7 @@ int main(int argc, char** argv) {
         };
         if (a == "--mode") opts.mode = std::string(next(a));
         else if (a == "--raw-out") raw_out = std::string(next(a));
+        else if (a == "--viewer-out") viewer_out = std::string(next(a));
         else if (a == "--meta-out")
             meta_out = std::string(next(a));
         else if (a == "--pal-out") pal_out = std::string(next(a));
@@ -372,6 +374,17 @@ int main(int argc, char** argv) {
     std::ofstream out(out_path, std::ios::binary);
     out.write(reinterpret_cast<const char*>(png->data()),
               static_cast<std::streamsize>(png->size()));
+    if (!viewer_out.empty()) {
+        auto viewer = api::convert_viewer(bytes.data(), bytes.size(), opts);
+        if (!viewer.error.empty()) {
+            std::println(stderr, "api::convert_viewer error: {}", viewer.error);
+            return 1;
+        }
+        std::ofstream vf(viewer_out, std::ios::binary);
+        vf.write(reinterpret_cast<const char*>(viewer.data.data()),
+                 static_cast<std::streamsize>(viewer.data.size()));
+        if (!vf) return 1;
+    }
     if (!raw_out.empty()) {
         std::ofstream rf(raw_out, std::ios::binary);
         rf.write(reinterpret_cast<const char*>(state.raw_frame.data()),

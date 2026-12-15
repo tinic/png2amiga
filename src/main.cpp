@@ -1359,7 +1359,7 @@ void print_usage() {
         "                                  source aspect on fixed-buffer hardware\n"
         "  --tile-budget <N>               Max unique tiles for charset / tile modes\n"
         "  --tile-reserve <N>              Reserve N tile slots from the budget\n"
-        "  --cga-palette <p>               p0-low | p0-high | p1-low | p1-high\n"
+        "  --cga-palette <p>               auto | p0-low | p0-high | p1-low | p1-high\n"
         "  --cga-bg <0..15>                CGA background color\n"
         "  --cell-refine                  Refine supported cell modes across boundaries (slower)\n"
         "  --cga-text-metric <m>           blur (default) | mse\n"
@@ -10588,53 +10588,12 @@ int run_main(int argc, char* argv[]) {
                 config->cga_palette = best_fg & 0xF;
                 config->cga_bg = 0;
             } else if (config->mode == amiga::Mode::cga_320) {
-                palette::CgaPalette best = palette::CgaPalette::p1_high;
-                if (config->cga_auto_palette) {
-                    // Try all 4 variants; pick the one whose 4-color palette best
-                    // covers the image (sum of per-pixel nearest-OKLab-distance).
-                    float best_err = std::numeric_limits<float>::infinity();
-                    for (auto p : {palette::CgaPalette::p0_low,
-                                   palette::CgaPalette::p0_high,
-                                   palette::CgaPalette::p1_low,
-                                   palette::CgaPalette::p1_high}) {
-                        auto pal4 = palette::cga_build_palette(
-                            p, static_cast<std::uint8_t>(config->cga_bg));
-                        std::array<color_space::OKLab, 4> pal_lab;
-                        for (std::size_t i = 0; i < 4; ++i)
-                            pal_lab[i] = color_space::linear_to_oklab(pal4[i]);
-                        float err = 0.0f;
-                        for (std::size_t y = 0; y < image->height(); ++y) {
-                            for (std::size_t x = 0; x < image->width(); ++x) {
-                                auto lab = color_space::linear_to_oklab((*image)[x, y]);
-                                float best_d = std::numeric_limits<float>::infinity();
-                                for (auto& pl : pal_lab) {
-                                    float dL = lab.L - pl.L;
-                                    float da = lab.a - pl.a;
-                                    float db = lab.b - pl.b;
-                                    float d = color_space::fma_dist_sq(dL, da, db);
-                                    if (d < best_d) best_d = d;
-                                }
-                                err += best_d;
-                            }
-                        }
-                        if (err < best_err) {
-                            best_err = err;
-                            best = p;
-                        }
-                    }
-                    config->cga_palette = static_cast<int>(best);
-                } else {
-                    best = static_cast<palette::CgaPalette>(config->cga_palette);
-                }
-                auto pal4 = palette::cga_build_palette(best,
-                                                       static_cast<std::uint8_t>(config->cga_bg));
+                const auto bg = static_cast<std::uint8_t>(config->cga_bg);
+                if (config->cga_auto_palette)
+                    config->cga_palette = static_cast<int>(palette_pairs::nearest_cga(*image, bg));
+                const auto variant = static_cast<palette::CgaPalette>(config->cga_palette);
+                const auto pal4 = palette::cga_build_palette(variant, bg);
                 pal.colors.assign(pal4.begin(), pal4.end());
-                const char* names[] = {"0-low", "0-high", "1-low", "1-high"};
-                cli_status("Palette:  CGA {} (bg=0x{:X}), 4 colors{}",
-                           names[static_cast<int>(best)],
-                           config->cga_bg & 0xF,
-                           config->cga_auto_palette ? " (auto)" : "");
-                cli_dump_palette(std::span<const Color3f>(pal.colors), *config);
             } else {
                 // cga_640: 2 colors = bg + white
                 pal.colors = {
@@ -10906,6 +10865,24 @@ int run_main(int argc, char* argv[]) {
             }
         } else {
             dither_result = dither::apply(*image, pal_span, dith);
+        }
+
+        if (config->mode == amiga::Mode::cga_320) {
+            if (config->cga_auto_palette && !config->match_range && !has_transparency &&
+                !config->tile && reserve_count_std == 0 && pf2_locks.empty() && pf2_pins.empty() &&
+                config->palette_file.empty()) {
+                const auto variant = palette_pairs::refine_cga(
+                    *image, pal.colors, dither_result, dith,
+                    static_cast<palette::CgaPalette>(config->cga_palette),
+                    static_cast<std::uint8_t>(config->cga_bg));
+                config->cga_palette = static_cast<int>(variant);
+            }
+            const char* names[] = {"0-low", "0-high", "1-low", "1-high"};
+            cli_status("Palette:  CGA {} (bg=0x{:X}), 4 colors{}",
+                       names[config->cga_palette],
+                       config->cga_bg & 0xF,
+                       config->cga_auto_palette ? " (auto)" : "");
+            cli_dump_palette(pal_span, *config);
         }
 
         if (actual_depth == 1 && amiga::is_amiga(config->mode) &&
