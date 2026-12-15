@@ -857,7 +857,8 @@ The [13 png2amiga results](experiments/encoding-quality/shootout.csv)
 are from December 13–15, 2026. The other rows retain their earlier
 measurements on this input. Time covers one PNG preview encode for
 png2amiga. The AGA, plain OCS and Copper results came from different
-sessions. Compare times across sessions with caution.
+sessions. Both EHB Strips timings overlapped a build or tests, so
+compare times across sessions with caution.
 
 OCS registers have **12-bit precision** (4 bits per channel). AGA and
 the general-purpose tools use **24-bit precision**. The Amiga encoders
@@ -882,8 +883,8 @@ entries between rows and Strips can also change them within a row.
 | 🟪 | png2amiga   | HAM6 + sliced                     | 30.53     | 75.59       |     0.28 |
 | 🟪 | ham_convert | SHAM6 (`ham6_sliced`, `dither_fs`)| 31.81     | 74.82       |    20.18 |
 | 🟪 | png2amiga   | HAM6 + best (no copper)           | 30.50     | 74.36       |    11.43 |
-| 🟩 | png2amiga   | EHB + strips + best               | 30.24     | 73.99       |    21.80 |
-| 🟩 | png2amiga   | EHB + strips                      | 29.80     | 73.63       |     1.04 |
+| 🟩 | png2amiga   | EHB + strips + best               | 30.26     | 74.00       |   208.74 |
+| 🟩 | png2amiga   | EHB + strips                      | 29.84     | 73.65       |     5.23 |
 | 🟪 | png2amiga   | HAM6 (no copper)                  | 30.55     | 72.86       |     0.56 |
 | 🟦 | Netpbm      | pnmquant 256 (`-floyd`)†          | 31.59     | 72.20       |     0.11 |
 | 🟪 | ham_convert | HAM6 q1 (fastest, `dither_fs`)    | 29.45     | 70.41       |     4.08 |

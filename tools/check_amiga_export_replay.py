@@ -37,8 +37,6 @@ def replay(stem, dpf, ham=False, ehb=False, monochrome=False, aga_depth=None):
         assert depth == 6 and len(palette) == 32
         assert int.from_bytes(chunks[b'CAMG'], 'big') & 0x80
         assert all(c % 17 == 0 for rgb in palette for c in rgb)
-        # Halve each 4-bit DAC value before expanding it to a preview byte.
-        palette += [tuple((c // 17 >> 1) * 17 for c in rgb) for rgb in palette]
     changes = chunks.get(b'PCHG', b'')
     flags = int.from_bytes(changes[2:4], 'big') if changes else 0
     mask = changes[20:20 + 4 * ((height + 31) // 32)] if changes else b''
@@ -65,6 +63,9 @@ def replay(stem, dpf, ham=False, ehb=False, monochrome=False, aga_depth=None):
                         '>HBBBB', changes[offset:offset + 6])
                     offset += 6
                     palette[reg] = (red, green, blue)
+        # Derive the second bank from the current row's DAC values, after PCHG.
+        if ehb:
+            palette[32:] = [tuple((c // 17 >> 1) * 17 for c in rgb) for rgb in palette[:32]]
         rows = []
         for _ in range(depth):
             row = bytearray()
@@ -113,7 +114,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--cli', required=True)
     parser.add_argument('--in', dest='source', required=True)
-    parser.add_argument('--case', choices=('aga', 'aga64', 'aga128', 'aga256', 'ocs', 'ehb', 'lores', 'hires', 'mono',
+    parser.add_argument('--case', choices=('aga', 'aga64', 'aga128', 'aga256', 'ocs', 'ehb', 'ehb-sliced', 'lores', 'hires', 'mono',
                                            'dpf', 'dpf-sliced', 'ham6', 'ham6-best',
                                            'ham6-sliced', 'ham8', 'ham8-sliced'), required=True)
     args = parser.parse_args()
@@ -133,6 +134,8 @@ def main():
             flags += ['--depth', '2']
         if args.case == 'hires':
             flags += ['--depth', '4', '--dither', 'atkinson']
+    elif args.case == 'ehb-sliced':
+        flags = ['--mode', 'ehb', '--sliced', '--width', '224', '--height', '48']
     elif ham:
         flags = ['--mode', args.case.split('-')[0], '--width', '97', '--height', '55']
         if args.case.endswith('-sliced'):
@@ -150,7 +153,7 @@ def main():
         for suffix in ('.iff', '.png'):
             subprocess.run([args.cli, *flags, args.source, str(stem.with_suffix(suffix))],
                            check=True, capture_output=True)
-        precision = replay(stem, dpf, ham, args.case == 'ehb', args.case == 'mono', aga_depth)
+        precision = replay(stem, dpf, ham, args.case.startswith('ehb'), args.case == 'mono', aga_depth)
         if ham and args.case.endswith('-sliced'):
             assert precision == (2 if args.case.startswith('ham8') else 1)
         if plain:

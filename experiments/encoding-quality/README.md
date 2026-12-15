@@ -6577,3 +6577,283 @@ final indices and quantization error.
   EHB Strips space3. Keep register writes fixed. For HAM6/8
   include every dependent pixel to the next channel reset.
   Recheck the live comparison sites after the wrapper update.
+
+## 2026-12-15 · Combining diffusion scans under Copper palette changes
+
+Baseline 968531b3 (encoder a16b3730). The preceding web build,
+manifest check and push finished. Rechecked the saved results
+in full-strips-abe87528.json. HAM6 Strips at 320 pixels with
+Atkinson and default swaps improved fantasy.jpg 79.25 → 79.67
+and photo.jpg 66.99 → 67.22 S2 from 360bb4af to abe87528.
+
+### Inspection and plan
+
+Regular 1–4 plane diffusion already compares local patches.
+The Sliced and Strips indexed searches still compare the two
+serpentine phases as whole images. Test an extra pattern using
+the actual colors at each position after clipping or masking.
+Keep both scan results available. Guard the source steps on
+all four sides of each changed pixel and compare the tone in
+overlapping windows. Target the earlier Sliced Lores Asterix
+and EHB space3 regressions. HAM pixels have dependent neighbors
+so stay outside this experiment.
+
+### Development trials
+
+- Reproduced the shipped 224×144 Sliced Floyd–Steinberg
+  (FS) edge errors on Lores Asterix (9.73996) and EHB space3
+  (7.37573). The portable byte thresholds include exact 20s.
+  Sliced EHB replay initially differed from the native API on
+  1,490 of 32,256 fixture pixels. The independent ILBM test
+  derived the half-brite bank just once. Regenerating it
+  from the 32 current registers after each row's PCHG fixed
+  every mismatch. Add this case to the replay suite.
+- Try switching one interior dot to the other scan where
+  total absolute step error on its four neighbors does not
+  rise and total squared RGB error of the four overlapping
+  linear-light 2×2 sums falls. Forbid increased error on any
+  strong step or any pair with both lumas below 32. Preserve
+  correct direction and prevent new reversals on steps of
+  four levels or more. On nine Sliced FS crops (Asterix,
+  space3 and the digits in Lores, Hires 4 and EHB), two wins.
+  EHB Asterix rose 71.43 → 72.51 and Hires space3 rose
+  42.62 → 42.92. Both target cases tied.
+- Reused the earlier Sliced guard experiment's eight different
+  pairs of native PNGs out of twenty. The previous phase is
+  available there when the reverse scan won. Screen 16 choices
+  on these eight pairs offline. Requiring lower error on at
+  least one strong step gave three wins and +0.0128 mean S2
+  with the 0.001 acceptance threshold, up from one and +0.0020.
+  The two targets gained 0.030 and 0.065. Switching the sums
+  to sRGB cut the mean gain to 0.0076. Also requiring each
+  dot to improve or match squared sRGB error gave four wins
+  with linear sums but +0.0114 mean. Protecting the sum on
+  strong steps while dropping individual strong and dark
+  protections gave four wins and +0.0225. Keep the individual
+  protections for this pass. Screen the strong-edge change
+  first, then try the broader search from the winner.
+
+### Search and coverage
+
+- Share the selection in copper.cpp, after the two existing
+  scans. Use indexed Sliced's capped display colors and EHB's
+  row expansion. With Strips, retain the previous choice
+  between whole scans, then compare local changes after the
+  RGB444 snap. Each ink comes from the same position in a
+  scan that already honored MOVE exclusions and reserved
+  registers. The algorithm does not transplant indices from a
+  neighbor or change a register. Repack the selected indices,
+  keep the matching preview and recompute unweighted OKLab
+  error when mixing scans.
+- Only positive strength and clamp with serpentine FS,
+  Atkinson, Sierra Lite, Stucki or Jarvis qualify. Sliced
+  keeps the existing exclusions for depth zones, reserves
+  and transparency. Skip the one-pixel margin. Use both
+  axes and the latest neighbors, accepting a complete pass
+  only above the current S2 by more than 0.001. For Strips
+  Best the local decision sees each trial's jittered image.
+  The outer sweep still scores against the original. The
+  per-trial guard alone cannot guarantee a Best gain.
+- Comparison snapshots from the preceding wrapper at 968531b3
+  and 22c96f68 matched both committed manifests and recomputed
+  asset hashes (606000090f02 and 94d8c8b36ac6 prefixes).
+  The sandbox could not connect to 127.0.0.1 on ports 4173
+  or 4174 and the approval retry failed. The new web build,
+  WASM checks, push and snapshot refresh follow this handoff.
+
+### Native edge targets
+
+- Sliced Lores Asterix 71.87 → 71.90 S2 on 129 changed
+  pixels. Strong-edge mean absolute error (MAE) 9.740 → 9.457,
+  loss 5.438 → 5.279, excess 4.302 → 4.177, return on the
+  adjacent flat side 2.317 → 2.250 and dark MAE 4.098 →
+  4.052. Sliced EHB space3 69.87 → 69.94 on 112 changed pixels.
+  Edge MAE 7.376 → 7.238, loss 4.047 → 3.970, excess
+  3.328 → 3.268, return 2.340 → 2.242 and dark MAE 5.606 →
+  5.588. Both edge errors are now below the respective
+  360bb4af readings of 9.676 and 7.372. At native size the
+  changes are subtle. The horizontal bands in the bright
+  nebula and the dither in the black collar are still visible.
+- Comparing both searches on the initial 15 FS crops, broad
+  alone won seven times (+0.198 mean). Taking the strong-edge
+  changes first can preclude other good choices. On Hires
+  space3 the broad-only trial reached 42.92 versus 42.88
+  with edges first, both above the released 42.62.
+- Lores 4-plane Strips FS on the 320×144 chart improved
+  72.75 → 72.88. In the first 224 columns, step errors fell
+  on the three-pixel digits (5.279 → 4.923), horizontal lines
+  (5.772 → 4.824), verticals (5.253 → 4.780) and checker
+  (5.772 → 5.085). Dark digit error fell 4.706 → 4.641
+  and dark checker error 4.817 → 4.757. All three Sliced
+  FS chart outputs and EHB Strips FS tied at CLI precision.
+- With edges first, 11/15 wins and +0.205 mean. Across the
+  eight FS sources at all five settings, 23 wins, 17 ties
+  and +0.119 mean. Three rounded ties also changed pixels.
+  Only Hires grungy increased the flat-side return, 1.882 →
+  1.904 on 63 pairs. Its edge MAE fell 5.234 → 5.086, while
+  excess rose 2.340 → 2.362. Eleven changed pixels. S2
+  rounded to 77.59 in both builds. The four-plane Strips
+  chart's better strokes cost 0.120 in aligned 4×4 mean
+  luma MAE and 0.089 at 8×8. The overlapping color test
+  does not guarantee better aligned luma means.
+
+### Measured quality across indexed modes
+
+[76 paired native crops](copper-detail.csv), CLI previews
+against the same lossless RGB inputs. Use 224×144 for Sliced
+and 320×144 for Strips, with no scaling. Take center crops of
+the named examples (photo.jpg, otherwise PNG) and repeat
+detail_fixture.py horizontally to fill the Strips width. Use
+the leftmost 224 columns for individual fixture regions.
+Dual playfield (DPF) depth is the number of active planes
+before expansion. Kept the native sources, output crops and
+selected exports locally in the ignored directory
+build/encoding-quality/968531b3-copper. The changed column
+counts pixels with different displayed RGB bytes.
+
+| Layout | Cases | Changed | Wins | Mean ΔS2 | Δedge MAE | Δflat-side return |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Sliced | 42 | 24 | 21 | +0.106 | −0.099 | −0.035 |
+| Strips | 34 | 23 | 22 | +0.171 | −0.146 | −0.097 |
+| Combined | 76 | 47 | 43 | +0.135 | −0.120 | −0.063 |
+
+- Score native RGB with --score-vs, counting each crop once.
+  S2 68.691 → 68.826, 43 wins, 33 ties and no losses. Best
+  gain was Sliced EHB Stucki Asterix, 71.57 → 72.82. The
+  extra 36 beyond the FS screen include all four other
+  kernels and nine AGA comparisons.
+  Sliced 64 colors with Sierra Lite gained 0.023 on average,
+  128 with Atkinson 0.030. All three 256-color FS patterns
+  were unchanged. On 1-plane Strips Stucki Asterix gained
+  0.31 but edge error remains high at 43.66.
+- Also saved the encode-time scores as cli_s2. Their mean
+  went 68.701 → 68.836 with 42 wins. The 128-color digits
+  looked tied (90.07) until scored from RGB (89.96 → 89.98).
+  OCS scores differed from the PNG scores by at most 0.01.
+  The largest difference was 0.19 on AGA 64 digits. The
+  capped AGA renderer passes through floating-point colors
+  before byte rounding. Check the byte-rounded candidate in
+  a follow-up before changing the existing selection metric.
+- Across all 76, edge MAE 8.275 → 8.155, loss 4.835 → 4.751,
+  excess 3.441 → 3.405 and flat-side return 1.955 → 1.891.
+  All-step MAE 5.445 → 5.340 and dark MAE 4.272 → 4.114
+  across the 71 frames with dark pairs. Checked all individual
+  output steps using byte luma. 11,033 strong steps had less
+  error. None had more, nor did any dark pair. For source
+  steps of four or more, 11,006 previously flat or reversed
+  steps recovered their direction (2,412 dark), another
+  1,728 reversals went flat, and no direction regressed.
+- Across 17 chart settings, digit error averaged 4.395 → 4.345,
+  horizontal 3.892 → 3.777, vertical 4.245 → 4.186 and checker
+  4.632 → 4.526. Each improved four times and tied thirteen.
+  Near-black lettering improved just 3.744 → 3.733. Across
+  all crops RGB MAE fell 5.720 → 5.687, with one regression
+  of 0.0014 on four-plane Strips ramps. Aligned 2×2 luma MAE
+  1.833 → 1.832, 4×4 1.018 → 1.034 (44 regressions), 8×8
+  0.667 → 0.679 (40 regressions). Largest tone cost on
+  Sierra Lite four-plane Strips digits, +0.126 at 4×4.
+
+### Verification
+
+- Exported hardware replay on 12 measured cases. For Sliced,
+  checked the packed ILBM planes, CMAP and PCHG against
+  native API RGB on FS Asterix Lores and Hires, FS space3 EHB,
+  and digits in all three AGA settings above. For Strips
+  parsed the C headers with the slot tables and budget checks
+  in check_strips_replay.py. Replayed FS Asterix four-plane,
+  FS space3 EHB, and digits at one, two, three planes and DPF
+  (Stucki, Jarvis, Atkinson and FS respectively). All six
+  matched the saved CLI and native API RGB at nominal timing
+  and with the guarded writes shifted one pixel early or late.
+  This checks the calibrated replay model, not physical display
+  timing. The remaining quality rows measure native previews.
+- Smoke coverage. Reviewed the 135-case inventory. Reran all
+  15 affected indexed Sliced and Strips survey configurations
+  on fantasy.png, including lace, DPF, AGA Hires and Lores
+  and the one-change Strips variants. CLI and API agreed on
+  every pixel. Shared mode dispatch did not change. Retain
+  the earlier full survey for unaffected modes.
+- Ten baseline ILBMs matched byte for byte on a 95×53
+  partial chart. Sliced Lores 4 with none, opt-checker,
+  Bayer 4×4, Riemersma, structure FS, zero strength,
+  zero clamp and two reserved slots, plus Sliced HAM6/8.
+  All 15 independent metric tests passed. New synthetic
+  test requires two incomplete scans to recover alternating
+  bright and near-black lines and their slot numbers, both
+  with and without Strips snapping. Zero clamp must keep
+  a whole scan.
+- The quality CLI used the changed Release objects with cached
+  objects from the last pass. Corrected the final error report
+  to use the diffuser's unweighted OKLab sum after the choice,
+  replacing the weighted sum in the trial build. No change to
+  pixel selection. Verified the final CLI and API executable
+  text against fresh CMake Release builds. The first CTest run
+  overlapped compilation. Its CLI still had the old Copper
+  object and disagreed with the new API on Sliced DPF, AGA
+  six-plane, Jarvis and Sierra Lite. All 19 final CTests
+  passed after rebuilding, including those four and both
+  new tests. Unaffected controls passed including
+  Genesis, GBA, plain OCS/AGA and plain and Sliced HAM6/8.
+- Timed one more Asterix crop per build with alternating
+  order across eight settings. Verified RGB against the
+  saved results. Total child CPU time 34.35 → 34.25 seconds.
+  FS Strips at four planes took 9.52 → 9.58, EHB Strips
+  3.15 → 3.18. The sample also includes FS Sliced Lores,
+  Hires and EHB and the three Sliced AGA settings. These
+  are noisy timings with competing jobs. No speedup claim.
+  The local search adds up to two S2 calls and Strips also
+  scores the snapped incumbent.
+
+### Makena shootout
+
+Verified the cached source SHA-1 and the 320×213 Lanczos
+target pixel for pixel. Timed the two affected PNG commands
+from tools/shootout/run.sh once each with FS and no scaling,
+skipping IFF. Used its psnr.py and external SSIMULACRA2.
+EHB Strips rose 73.63 → 73.65 and 29.80 → 29.84 dB. Best
+rose 73.99 → 74.00 and 30.24 → 30.26 dB. Wall times rose
+from 1.04 and 21.80 to 5.23 and 208.74 seconds respectively
+across sessions. The new runs overlapped compilation or
+tests. The timing change cannot be attributed to this patch
+alone. Updated only these two rows in the README and
+[shootout.csv](shootout.csv). Checked descending S2 order,
+all 13 png2amiga rows, the 22 unchanged external rows and
+the 32- and 256-color narrative.
+
+### Next experiments
+
+- Return to regular indexed diffusion. In compare_patches
+  add a candidate that repairs strong steps first using
+  the same four-neighbor test, including tiny bright strokes
+  on black. Test on the earlier 32-color ramps regression
+  and Hires grungy. Check return on the flat side before
+  allowing a change, especially along rows of repeated dots.
+  For monochrome or four-color patterns with few admissible
+  swaps, test two simultaneous changes with opposite signed
+  errors inside the same 4×4 box.
+- The Sliced AGA 256 cases all tied. Try selecting the
+  alternate scan against the palette rounded to actual DAC
+  bytes. Test replacing an unused line register with the
+  centroid of a poorly reproduced stroke, holding the value
+  until its next write and replaying high and low nibbles.
+  In regular AGA 64–256 test the same residual across several
+  rows as an independent palette candidate. Compare against
+  the existing refit and preserve locked slots.
+- Try the broader pass independently of the strong-edge
+  winner on Sliced Hires space3 and Strips digits. Track
+  drift in all aligned 4×4 windows in addition to the
+  overlapping 2×2 rule. Also score mixed Strips Best trials
+  on the unjittered source. For HAM6/8 extend the candidate
+  span through every pixel still holding the edited channel.
+- Next non-Amiga rotation. Inspection of sms.cpp shows the
+  Lloyd assignment rejects slots outside the majority line.
+  After the last update compare every existing pattern on
+  both lines, with flips, without changing tile count. Score
+  the actual decoded map. In ted.cpp the multicolor solver
+  minimizes endpoint error over ordered pairs while Hires
+  uses segment error on a blurred image. Cache unordered
+  pairs, shortlist with both costs and compare realized
+  strokes after diffusion against the two global inks.
+- Recheck both live comparison URLs after the wrapper
+  refreshes the snapshots. Continue to reuse unaffected
+  shootout results.

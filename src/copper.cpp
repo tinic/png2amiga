@@ -3172,6 +3172,121 @@ Result<Image> render_copper_capped(const bitplane::BitplaneData& planes,
     return result;
 }
 
+// Try the other scan's ink at the same position only. Both scans have
+// already applied the line budget and any register exclusions. A neighbor
+// may have a different palette even when its index is identical.
+bool select_diffusion(const Image& image,
+                      const dither::Settings& settings,
+                      std::vector<std::uint8_t>& indices,
+                      Image& preview,
+                      float& error,
+                      std::vector<std::uint8_t>& other,
+                      Image& alternate,
+                      float other_error,
+                      bool strips) {
+    const auto w = image.width(), h = image.height();
+    ssimulacra2::PrecomputedSource reference;
+    reference.prepare(image.pixels(), w, h);
+    float best = ssimulacra2::compute(reference, preview.pixels());
+    const float reverse = ssimulacra2::compute(reference, alternate.pixels());
+    const bool flipped = reverse > best;
+    if (flipped) {
+        std::swap(indices, other);
+        std::swap(preview, alternate);
+        error = other_error;
+        best = reverse;
+    }
+    if (!palette_pairs::regular_diffusion(settings)) return flipped;
+    if (strips) {
+        // Keep the established phase choice, then compare displayed RGB444.
+        for (auto& p : preview.pixels())
+            p = palette::quantize_to_ocs(p);
+        for (auto& p : alternate.pixels())
+            p = palette::quantize_to_ocs(p);
+        best = ssimulacra2::compute(reference, preview.pixels());
+    }
+
+    // Try just the strong edges first. On some images correcting the
+    // texture elsewhere costs more S2 than the recovered edges gain.
+    bool remixed = false;
+    for (bool edges_only : {true, false}) {
+        auto mixed = preview;
+        auto slots = indices;
+        auto pixels = mixed.pixels();
+        const auto source = image.pixels();
+        auto luma = [](Color3f c) {
+            const auto rgb = palette::linear_to_aga(c);
+            return 2126 * static_cast<int>(rgb >> 16) + 7152 * static_cast<int>((rgb >> 8) & 255) +
+                   722 * static_cast<int>(rgb & 255);
+        };
+        auto norm = [](Color3f c) {
+            return color_space::fma_dist_sq(c.r, c.g, c.b);
+        };
+        bool changed = false;
+        for (std::size_t y = 1; y + 1 < h; ++y) {
+            for (std::size_t x = 1; x + 1 < w; ++x) {
+                const auto i = y * w + x;
+                if (slots[i] == other[i]) continue;
+                const auto next = alternate.pixels()[i];
+                const int src = luma(source[i]), before = luma(pixels[i]), after = luma(next);
+                int delta = 0;
+                bool improves_edge = false;
+                auto safe = [&](std::size_t j) {
+                    const int adjacent = luma(source[j]);
+                    const int step = src - adjacent;
+                    const int neighbor = luma(pixels[j]);
+                    const int a = before - neighbor, b = after - neighbor;
+                    const int change = std::abs(b - step) - std::abs(a - step);
+                    delta += change;
+                    // Luma is in ten-thousandths of a byte level. Protect
+                    // each strong edge and each pair of near-black pixels.
+                    const bool strong = std::abs(step) >= 20 * 10000;
+                    if (change > 0 && (strong || std::max(src, adjacent) < 32 * 10000))
+                        return false;
+                    if (strong && change < 0) improves_edge = true;
+                    // Preserve stroke polarity. Flat steps may gain the right
+                    // direction, but must not turn into reversed strokes.
+                    if (std::abs(step) < 4 * 10000) return true;
+                    const int sign = step > 0 ? 1 : -1;
+                    return sign * b >= std::clamp(sign * a, 0, 1);
+                };
+                if (!safe(i - 1) || !safe(i + 1) || !safe(i - w) || !safe(i + w) || delta > 0 ||
+                    (edges_only && !improves_edge))
+                    continue;
+                // Test the summed color error of all four overlapping windows.
+                const auto shift = next - pixels[i];
+                float tone = 0;
+                for (auto p : {i, i - 1, i - w, i - w - 1}) {
+                    Color3f sum{};
+                    for (auto k : {p, p + 1, p + w, p + w + 1})
+                        sum += pixels[k] - source[k];
+                    tone += norm(sum + shift) - norm(sum);
+                }
+                if (tone >= 0) continue;
+                slots[i] = other[i];
+                pixels[i] = next;
+                changed = true;
+            }
+        }
+        if (!changed) continue;
+        const float score = ssimulacra2::compute(reference, pixels);
+        if (!(score > best + 0.001f)) continue;
+        best = score;
+        indices = std::move(slots);
+        preview = std::move(mixed);
+        remixed = true;
+    }
+    if (remixed) {
+        // Match diffuse_raw_buffer's unweighted OKLab error for the
+        // winning pixels, which now come from two different scans.
+        error = 0;
+        for (std::size_t i = 0; i < indices.size(); ++i)
+            error += color_space::fma_dist_sq(color_space::linear_to_oklab(image.pixels()[i]),
+                                              color_space::linear_to_oklab(preview.pixels()[i]));
+    }
+    return flipped || remixed;
+}
+
 // Try the other serpentine phase only after the planner has picked a
 // schedule. Render the actual packed planes, including field-specific
 // clipping, before replacing the incumbent.
@@ -3200,6 +3315,12 @@ void refine_sliced_pixels(const Image& image,
     if (palettes.size() != h) return;
     for (const auto& row : palettes)
         if (row.size() < count) return;
+    // The standalone CLI does not request slot indices upfront.
+    if (indices.empty()) {
+        auto decoded = bitplane::decode(planes);
+        if (!decoded) return;
+        indices = *std::move(decoded);
+    }
     std::vector<std::uint8_t> trial(w * h);
     float trial_error = dither_rows(image, settings, palettes, {}, count, trial, {}, true);
     if (trial == indices) return;
@@ -3210,14 +3331,9 @@ void refine_sliced_pixels(const Image& image,
             : render_copper_capped(
                   *packed, palettes, plan.base_palette, plan.changes_per_line, lace, chipset);
     if (!shown) return;
-    ssimulacra2::PrecomputedSource reference;
-    reference.prepare(image.pixels(), w, h);
-    if (ssimulacra2::compute(reference, shown->pixels()) >
-        ssimulacra2::compute(reference, preview.pixels())) {
-        preview = *std::move(shown);
-        indices = std::move(trial);
-        planes = *std::move(packed);
-        error = trial_error;
+    if (select_diffusion(image, settings, indices, preview, error, trial, *shown, trial_error, false)) {
+        // The same geometry and depth were validated by the trial encode.
+        planes = *bitplane::encode(indices, w, h, planes.depth, planes.layout);
     }
 }
 

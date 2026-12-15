@@ -11,7 +11,6 @@
 #include "palette_locks.hpp"
 #include "pipeline.hpp"
 #include "quantize.hpp"
-#include "ssimulacra2.hpp"
 #include "types.hpp"
 
 // scap.cpp delegates parallel sweep machinery to pipeline::best_sweep
@@ -409,11 +408,8 @@ float diffuse_strips(const Image& image,
     auto original = preview;
     float trial = dither::diffuse_raw_buffer(image, settings, pick, true);
     if (indices == original_indices) return error;
-    ssimulacra2::PrecomputedSource reference;
-    reference.prepare(image.pixels(), image.width(), image.height());
-    if (ssimulacra2::compute(reference, preview.pixels()) >
-        ssimulacra2::compute(reference, original.pixels()))
-        return trial;
+    copper::select_diffusion(
+        image, settings, original_indices, original, error, indices, preview, trial, true);
     indices = std::move(original_indices);
     preview = std::move(original);
     return error;

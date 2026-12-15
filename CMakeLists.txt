@@ -2376,6 +2376,9 @@ sys.exit(0 if ok else 1)")
     add_test(NAME "ham6-beam-held-colors"
         COMMAND $<TARGET_FILE:api_pipeline_smoke> --check-ham-beam)
 
+    add_test(NAME "copper-diffusion-detail"
+        COMMAND $<TARGET_FILE:api_pipeline_smoke> --check-copper-diffusion)
+
     add_test(NAME "iff-camg-web-export"
         COMMAND $<TARGET_FILE:iff_camg_check> ${CMAKE_SOURCE_DIR}/examples/brick.png)
 
@@ -3330,7 +3333,7 @@ sys.exit(0 if ok else 1)")
             --cli $<TARGET_FILE:png2amiga> --in ${CMAKE_SOURCE_DIR}/examples/chuck29.png)
 
     foreach(_case IN ITEMS "mono" "lores" "hires" "ehb" "aga64" "aga128" "aga256" "aga" "ocs" "dpf" "dpf-sliced" "ham6" "ham6-best"
-                           "ham6-sliced" "ham8" "ham8-sliced")
+                           "ham6-sliced" "ham8" "ham8-sliced" "ehb-sliced")
         add_test(NAME "amiga-export-replay-${_case}"
             COMMAND ${Python3_EXECUTABLE} ${CMAKE_SOURCE_DIR}/tools/check_amiga_export_replay.py
                 --cli $<TARGET_FILE:png2amiga> --in ${CMAKE_SOURCE_DIR}/examples/maui.jpg

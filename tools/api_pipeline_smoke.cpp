@@ -26,6 +26,7 @@
 // Anything not in this list is left at api::Options defaults — that's the
 // point: this is the bare api::run_pipeline path, no CLI tuning.
 #include "api.hpp"
+#include "copper.hpp"
 #include "check_ordered_refine.hpp"
 #include "check_palette_pairs.hpp"
 #include "check_ehb_pairs.hpp"
@@ -83,6 +84,34 @@ bool parse_hex(std::string_view s, api::ReserveSpec& out) {
     return true;
 }
 
+// Alternate scans miss different hairlines. The same slot changes color
+// between rows. Neither whole scan can reproduce the target.
+int check_copper_diffusion() {
+    constexpr std::size_t size = 32;
+    for (bool strips : {false, true}) {
+        for (bool enabled : {false, true}) {
+            Image source(size, size), forward(size, size), reverse(size, size);
+            std::vector<std::uint8_t> a(size * size), b(size * size);
+            for (std::size_t y = 2; y < size - 2; ++y) {
+                const auto value = static_cast<std::uint8_t>(y % 2 ? 17 : 204);
+                auto ink = color_space::srgb_u8_to_linear(value, value, value);
+                source[8, y] = source[23, y] = ink;
+                forward[8, y] = reverse[23, y] = ink;
+                a[8 + y * size] = b[23 + y * size] = 1;
+            }
+            dither::Settings settings;
+            if (!enabled) settings.error_clamp = 0;
+            float error = 1;
+            copper::select_diffusion(source, settings, a, forward, error, b, reverse, 1, strips);
+            const bool exact = std::ranges::equal(source.pixels(), forward.pixels());
+            if (exact != enabled || (error == 0) != enabled) return 1;
+            for (std::size_t i = 0; i < a.size(); ++i)
+                if (a[i] != (forward.pixels()[i] != Color3f{})) return 1;
+        }
+    }
+    return 0;
+}
+
 // Two adversarial rows: duplicate SET paths must not crowd out a useful
 // held color, and distinct AGA low nibbles must never be merged.
 int check_ham_beam() {
@@ -127,6 +156,8 @@ int check_ham_beam() {
 }  // namespace
 
 int main(int argc, char** argv) {
+    if (argc == 2 && std::strcmp(argv[1], "--check-copper-diffusion") == 0)
+        return check_copper_diffusion();
     if (argc == 2 && std::strcmp(argv[1], "--check-tandy") == 0) return check_tandy();
     if (argc == 2 && std::strcmp(argv[1], "--check-cga160") == 0)
         return check_cga160();

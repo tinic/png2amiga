@@ -372,6 +372,18 @@ Result<Image> render_copper_capped(const bitplane::BitplaneData& planes,
                                    bool is_lace,
                                    amiga::Chipset chipset);
 
+// Compare whole scans and a local mix for indexed Copper output. Return
+// true if the first scan's indices changed. Both buffers are consumed.
+bool select_diffusion(const Image& image,
+                      const dither::Settings& settings,
+                      std::vector<std::uint8_t>& indices,
+                      Image& preview,
+                      float& error,
+                      std::vector<std::uint8_t>& other,
+                      Image& alternate,
+                      float other_error,
+                      bool strips);
+
 // Try the other serpentine phase only after the planner has picked a
 // schedule. Render the actual packed planes, including field-specific
 // clipping, before replacing the incumbent.
