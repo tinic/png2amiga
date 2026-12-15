@@ -421,22 +421,48 @@ enum class DotAxis { horizontal, vertical, both };
 struct DotSearch {
     DotAxis axis = DotAxis::both;
     std::size_t side = 4;
-    std::size_t distance = 1;
+    std::size_t distance = 1;  // Zero takes a single dot from phase.
     int min_contrast = -255;
     const dither::DitherResult* phase = nullptr;
 };
 
-// Exchange black and white dots within an 8x8 tile. With binary output
-// a brighter endpoint cannot turn black without losing a correct step
-// or reversing a flat one. Likewise for a darker endpoint turning white.
-bool exchange_dots(const std::vector<int>& source,
-                   std::size_t w,
-                   dither::DitherResult& frame,
-                   const DotSearch& search) {
+// Reuse rounded byte luma across all phases of a small indexed image.
+struct DotImage {
+    const dither::PrecomputedImage& image;
+    std::vector<int> source;
+    std::vector<int> inks;
+    std::vector<Color3f> rgb;
+
+    DotImage(const dither::PrecomputedImage& input, const std::vector<Color3f>& palette)
+        : image(input) {
+        source.reserve(input.image_s.size());
+        for (const auto& pixel : input.image_s)
+            source.push_back(byte_luma(pixel));
+        for (const auto& color : palette) {
+            rgb.push_back(linear_to_srgb(color));
+            inks.push_back(byte_luma(rgb.back()));
+        }
+    }
+};
+
+// Exchange dots within an 8x8 tile, or take one dot from another
+// diffusion phase at distance zero. Only the latter can shift tile tone.
+bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const DotSearch& search) {
     const auto [axis, side, distance, min_contrast, phase] = search;
-    constexpr int white = 255 * 10000;
+    const auto& [image, source, inks, rgb] = input;
     auto& dots = frame.indices;
-    const auto h = source.size() / w;
+    const auto w = image.width, h = image.height;
+    const bool single = distance == 0;
+    std::vector<int> tiles;
+    auto tone = [&](std::size_t i) -> int& {
+        return tiles[i / w / 8 * ((w + 7) / 8) + i % w / 8];
+    };
+    if (single) {
+        if (!phase) return false;
+        tiles.resize(((w + 7) / 8) * ((h + 7) / 8));
+        for (std::size_t i = 0; i < dots.size(); ++i)
+            tone(i) += inks[dots[i]] - source[i];
+    }
     // The sum of residuals over every side x side box containing this
     // dot is a separable tent filter. Only consider complete neighborhoods.
     const auto radius = side - 1;
@@ -452,48 +478,86 @@ bool exchange_dots(const std::vector<int>& source,
             int row = 0;
             for (std::size_t x = 0; x <= 2 * radius; ++x) {
                 const auto j = start + y * w + x;
-                row += weight(x) * (white * dots[j] - source[j]);
+                row += weight(x) * (inks[dots[j]] - source[j]);
             }
             sum += weight(y) * row;
         }
         return sum;
     };
     bool changed = false;
-    auto exchange_pair = [&](std::size_t i, std::size_t j) {
-        if (dots[i] == dots[j]) return;
-        if (phase && (dots[i] == phase->indices[i] || dots[j] == phase->indices[j])) return;
-        if (!dots[i]) std::swap(i, j);
-        if (source[j] - source[i] < min_contrast * 10000) return;
+    auto move_dots = [&](std::size_t i, std::size_t j) {
+        if (!single) {
+            if (dots[i] == dots[j]) return;
+            if (phase && (dots[i] == phase->indices[i] || dots[j] == phase->indices[j])) return;
+            if (inks[dots[i]] < inks[dots[j]]) std::swap(i, j);
+            if (source[j] - source[i] < min_contrast * 10000) return;
+        }
+        const auto next = single ? phase->indices[i] : dots[j];
+        const int gap = inks[dots[i]] - inks[next];
+        if (!gap) return;
+        if (single) {
+            if (std::abs(tone(i) - gap) > std::abs(tone(i))) return;
+            auto error = [&](auto index) {
+                const auto e = rgb[index] - image.image_s[i];
+                return std::abs(e.r) + std::abs(e.g) + std::abs(e.b);
+            };
+            if (error(next) > error(dots[i])) return;
+        }
 
         int steps = 0, edges = 0;
-        auto check = [&](std::size_t a, std::size_t b) {
+        auto check = [&](std::size_t a, std::size_t b, int level) {
             for (auto k : {a - 1, a + 1, a - w, a + w}) {
                 const int step = source[a] - source[k];
-                if ((dots[a] ? step : -step) >= 4 * 10000) return false;
                 if (k == b && a == j) continue;  // Shared step counted at i.
-                const int before = dots[a] - dots[k];
-                const int after = dots[b] - (k == b ? dots[a] : dots[k]);
-                const int delta = std::abs(white * after - step) - std::abs(white * before - step);
+                const int before = inks[dots[a]] - inks[dots[k]];
+                const int after = level - inks[k == b ? dots[a] : dots[k]];
+                // Keep correct strokes and never reverse a flat one.
+                if (std::abs(step) >= 4 * 10000) {
+                    const int sign = step > 0 ? 1 : -1;
+                    // An apparently recovered shadow stroke can instead
+                    // be a bright speck. Limit signed contrast on dark pairs.
+                    if (inks.size() > 2 && std::max(source[a], source[k]) < 32 * 10000 &&
+                        sign * after > std::max(std::abs(step), sign * before))
+                        return false;
+                    if ((sign * before > 0 && sign * after <= 0) ||
+                        (before == 0 && sign * after < 0))
+                        return false;
+                }
+                const int delta = std::abs(after - step) - std::abs(before - step);
                 steps += delta;
                 if (std::abs(step) >= 20 * 10000) edges += delta;
             }
             return true;
         };
-        if (!check(i, j) || !check(j, i) || edges > 0 || steps > 0) return;
-        // Shared boxes cancel. Each dot belongs to side * distance
-        // unshared boxes. Expand the squared errors for a -white and
-        // a +white change and divide the difference by 2 * white.
-        if (residual(i) - residual(j) <= white * static_cast<int>(side * distance)) return;
-        std::swap(dots[i], dots[j]);
+        if (!check(i, j, inks[next]) || (!single && !check(j, i, inks[dots[i]])) || edges > 0 ||
+            steps > 0)
+            return;
+        if (!single) {
+            // Shared boxes cancel. Each dot belongs to side * distance
+            // unshared boxes. Divide the squared error change by 2 * gap.
+            if (residual(i) - residual(j) <= gap * static_cast<int>(side * distance)) return;
+            std::swap(dots[i], dots[j]);
+        } else {
+            // Each of the side * side boxes changes by -gap. Here the gap
+            // can have either sign, so retain its sign after division.
+            const int delta = gap * static_cast<int>(side * side) - 2 * residual(i);
+            if ((gap > 0 ? delta : -delta) >= 0) return;
+            tone(i) -= gap;
+            dots[i] = next;
+        }
         changed = true;
     };
     for (auto y = radius; y + radius < h; ++y) {
         for (auto x = radius; x + radius < w; ++x) {
             const auto i = y * w + x;
+            if (single) {
+                move_dots(i, i);
+                continue;
+            }
             if (axis != DotAxis::vertical && x % 8 + distance < 8 && x + distance + radius < w)
-                exchange_pair(i, i + distance);
+                move_dots(i, i + distance);
             if (axis != DotAxis::horizontal && y % 8 + distance < 8 && y + distance + radius < h)
-                exchange_pair(i, i + distance * w);
+                move_dots(i, i + distance * w);
         }
     }
     return changed;
@@ -1039,6 +1103,69 @@ void refine_regular(const Image& source,
         if (best > start) update_error();
     };
 
+    auto refine_dots = [&] {
+        if (search != RegularSearch::indexed) return;
+        const auto start = best;
+        const bool mono = colors.size() == 2;
+        const DotImage input(precomputed, colors);
+        const auto rgb_limit = mono ? 0 : color_error(precomputed, colors, output);
+        patch_limit = detail_error(precomputed, colors, output);
+        return_limit = edge_returns(precomputed, colors, output);
+        // Preserve the monochrome search's independent starting frame.
+        // Color trials can build on the best pattern found so far.
+        const auto original = mono ? output : dither::DitherResult{};
+        auto attempt = [&](DotSearch options, int passes = 1) {
+            auto trial = mono ? original : output;
+            for (int pass = 0; pass < passes; ++pass) {
+                if (!exchange_dots(input, trial, options)) break;
+                const auto error = detail_error(precomputed, colors, trial);
+                if (error.preserves(*patch_limit) && preserves_steps(error) &&
+                    preserves_returns(trial) &&
+                    (mono || color_error(precomputed, colors, trial) <= rgb_limit))
+                    test(colors, trial);
+            }
+        };
+        if (mono) {
+            attempt({}, 2);
+            attempt({.side = 2, .min_contrast = 4});
+            const auto phase = diffuse(precomputed, colors, settings, 0, 0, true, 1, true);
+            for (auto axis : {DotAxis::horizontal, DotAxis::vertical}) {
+                attempt({.axis = axis, .min_contrast = 4});
+                attempt({.axis = axis, .distance = 3, .min_contrast = 20});
+                attempt({.axis = axis, .phase = &phase});
+                attempt({.axis = axis, .distance = 3, .phase = &phase});
+            }
+        } else {
+            // Keep the requested diffusion kernel. Compare single dots
+            // from alternate scans before moving pairs of existing inks.
+            for (bool reverse : {false, true}) {
+                for (bool opsin : {false, true}) {
+                    for (float gain : {1.f, 1.3f}) {
+                        const auto phase = diffuse(precomputed,
+                                                   colors,
+                                                   settings,
+                                                   0,
+                                                   1,
+                                                   reverse,
+                                                   gain,
+                                                   false,
+                                                   {3, 1.4f, 0, 1, opsin});
+                        for (auto side : {2u, 4u})
+                            attempt({.side = side, .distance = 0, .phase = &phase});
+                    }
+                }
+            }
+            for (auto axis : {DotAxis::horizontal, DotAxis::vertical, DotAxis::both}) {
+                attempt({.axis = axis}, 2);
+                attempt({.axis = axis, .side = 2, .min_contrast = 4});
+                attempt({.axis = axis, .distance = 3, .min_contrast = 4});
+                attempt({.axis = axis, .side = 2});
+                attempt({.axis = axis, .distance = 2});
+            }
+        }
+        if (best > start) update_error();
+    };
+
     if (colors.size() == 2 && !fixed) {
         // Fixed black and white. Color error cannot be represented at any
         // future pixel. Try carrying only luma with either the usual OKLab
@@ -1077,42 +1204,7 @@ void refine_regular(const Image& source,
         refine_patches(Patches::luma);
         refine_patches(Patches::color);
         refine_patches(Patches::nested);
-        // Only the automatic Amiga one-plane path uses fixed black
-        // and white in this order. Keep the finished diffusion as the
-        // starting point and the detail limit for every exchange pass.
-        if (search == RegularSearch::indexed) {
-            const auto start = best;
-            const auto original = output;
-            std::vector<int> levels;
-            levels.reserve(output.indices.size());
-            for (const auto& pixel : precomputed.image_s)
-                levels.push_back(byte_luma(pixel));
-            patch_limit = detail_error(precomputed, colors, output);
-            return_limit = edge_returns(precomputed, colors, output);
-            auto pairs = [&](DotSearch options, int passes = 1) {
-                auto trial = original;
-                for (int pass = 0; pass < passes; ++pass) {
-                    if (!exchange_dots(levels, source.width(), trial, options)) break;
-                    const auto error = detail_error(precomputed, colors, trial);
-                    if (error.preserves(*patch_limit) && preserves_steps(error) &&
-                        preserves_returns(trial))
-                        test(colors, trial);
-                }
-            };
-            // Balance overlapping boxes first. Then target weak and
-            // strong strokes separately or follow a second diffusion
-            // pattern of the requested kernel on just one axis.
-            pairs({}, 2);
-            pairs({.side = 2, .min_contrast = 4});
-            const auto phase = diffuse(precomputed, colors, settings, 0, 0, true, 1, true);
-            for (auto axis : {DotAxis::horizontal, DotAxis::vertical}) {
-                pairs({.axis = axis, .min_contrast = 4});
-                pairs({.axis = axis, .distance = 3, .min_contrast = 20});
-                pairs({.axis = axis, .phase = &phase});
-                pairs({.axis = axis, .distance = 3, .phase = &phase});
-            }
-            if (best > start) update_error();
-        }
+        refine_dots();
         return;
     }
 
@@ -1434,6 +1526,9 @@ void refine_regular(const Image& source,
     }
     // Leave the inks fixed after checking stroke direction. Another
     // channel fit could reverse the ordering of two nearby levels.
-    if (n <= 16) refine_patches(Patches::nested);
+    if (n <= 16) {
+        refine_patches(Patches::nested);
+        refine_dots();
+    }
 }
 }  // namespace png2amiga::palette_pairs

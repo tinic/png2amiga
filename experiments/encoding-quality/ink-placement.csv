@@ -1,0 +1,17 @@
+flags,image,baseline_s2,candidate_s2,gain
+--mode hires --depth 4,test-suite-lores/0069.png,23.28,23.28,0.0
+--mode hires --depth 4,test-suite-lores/0331.png,27.89,27.89,0.0
+--mode hires --depth 4,test-suite-lores/0422.png,48.4,48.4,0.0
+--mode hires --depth 4,test-suite-lores/0543.png,26.87,26.87,0.0
+--mode lores --depth 2,test-suite-lores/0033.png,-39.92,-39.9,0.02
+--mode lores --depth 2,test-suite-lores/0285.png,-36.74,-36.74,0.0
+--mode lores --depth 2,test-suite-lores/0419.png,-39.17,-39.15,0.02
+--mode lores --depth 2,test-suite-lores/0508.png,-60.8,-60.8,0.0
+--mode lores --depth 3,test-suite-lores/0069.png,6.28,6.28,0.0
+--mode lores --depth 3,test-suite-lores/0331.png,-6.97,-6.97,0.0
+--mode lores --depth 3,test-suite-lores/0422.png,24.13,24.17,0.04
+--mode lores --depth 3,test-suite-lores/0543.png,9.58,9.58,0.0
+--mode lores --depth 3,test-suite-lores/0251.png,33.23,33.23,0.0
+--mode lores --depth 3,test-suite-lores/0376.png,5.21,5.21,0.0
+--mode lores --depth 3,test-suite-lores/0457.png,5.0,5.0,0.0
+--mode lores --depth 3,test-suite-lores/0651.png,37.68,37.68,0.0

@@ -53,6 +53,11 @@ def check(cli):
                 or errors["edge_return"] > 11.8 or regions["digits"] > 33
                 or regions["checker"] > 39.5):
             raise AssertionError("Four-color palette refit lost detail")
+        # Before moving pairs the checker errors were 39.14 and 7.36.
+        # Keep the slight increase in strong-edge overshoot bounded.
+        if (regions["checker"] > 38.95 or regions["dark_checker"] > 7.34
+                or errors["excess"] > 23.15):
+            raise AssertionError("Four-color dot placement lost fine strokes")
 
         # Sierra Lite previously scored 7.59 with 11.64 return and
         # 43.98% of midtone checker steps in the right direction.
@@ -82,6 +87,16 @@ def check(cli):
                 or contrast["vertical"]["correct_fraction"] < 0.624
                 or contrast["checker"]["correct_fraction"] < 0.614):
             raise AssertionError("Eight-color diffusion flattened or reversed strokes")
+
+        # Stucki originally gave 13.12 horizontal error. Without the
+        # dark contrast guard the eight-level lines overshoot to 8.29.
+        s2, errors, regions, contrast = render("lores", 3, "--dither", "stucki")
+        shadow = contrast["dark_horizontal"]
+        if (s2 < 42.6 or errors["edge_return"] > 4.52 or errors["dark_mae"] > 6.78
+                or regions["horizontal"] > 12.6
+                or shadow["correct_fraction"] < 0.46
+                or abs(shadow["decoded"] - shadow["source"]) > 0.2):
+            raise AssertionError("Stucki lost thin horizontal lines")
 
         # Before nested selection 52.8% of dark digit steps were flat
         # and only 33.7% of dark checker steps had the correct sign.
@@ -117,6 +132,13 @@ def check(cli):
         if (s2 < -73 or errors["edge_return"] > 25 or errors["dark_mae"] > 14.7
                 or errors["block_mae"] > 10.04):
             raise AssertionError("Monochrome ramp dot placement regressed")
+
+        # Single-dot replacements improve tone inside the ramps. The
+        # previous eight-color result scored -0.09 with 1.90 block error.
+        s2, errors = crop_errors("ramps.png", 3)
+        if (s2 < 0.4 or errors["block_mae"] > 1.86 or errors["loss"] > 18.8
+                or errors["edge_return"] > 0.01):
+            raise AssertionError("Eight-color ramp tone or boundary regression")
 
         # Without the return guard the higher-scoring pattern raises
         # mean return from 73.09 to 77.18 across 63 adjacent pairs.
