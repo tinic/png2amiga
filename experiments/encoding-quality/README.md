@@ -7022,3 +7022,123 @@ and these files from `examples/`.
 Separate HAM6 trials adjusted held channel values along their scanline
 runs. The gains were too infrequent to justify the added work. This
 change leaves HAM and EHB palette selection alone.
+
+## 2026-12-15 · Color gradients with a fixed palette
+
+I compared two ways of improving the result of adaptive quantization at
+dfc334c7. The first moved palette entries while keeping pixel indices
+fixed. The second changed individual indices while keeping the hardware
+palette fixed. Only the second approach is in the encoder.
+
+### Palette experiment
+
+I captured the prepared source, displayed palette, lock mask and index
+map from each of the 80 small conversions above. For each capture I solved
+for a palette correction with the existing three-channel Cholesky solver.
+The objective used sRGB errors and a normalized 3×3 binomial filter on
+interior pixels. I increased the normal matrix diagonal by 20%, held locked
+and unused slots fixed, then rounded the solution to the hardware grid.
+These are raw scores before any acceptance test.
+
+| Corrections enabled | Higher | Tied | Lower | Mean S2 change | Mean strong-edge error change |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Binomial only | 3 | 14 | 63 | −3.87 | −0.25 |
+| Bilateral | 7 | 14 | 59 | −3.40 | −0.28 |
+| Gradients | 5 | 16 | 59 | −2.45 | −0.35 |
+| Activity weighting | 6 | 12 | 62 | −4.11 | −0.20 |
+| Bilateral and gradients | 3 | 16 | 61 | −2.17 | −0.42 |
+| Bilateral and activity weighting | 6 | 15 | 59 | −3.61 | −0.25 |
+| Gradients and activity weighting | 5 | 16 | 59 | −2.75 | −0.31 |
+| All three | 4 | 17 | 59 | −2.52 | −0.33 |
+
+For the bilateral version, divide each filter tap by `1 + 16d` before
+normalizing, where `d` is squared RGB distance from the center in the
+source on a 0–1 scale. Activity weighting multiplies the local loss by
+`0.2 + 0.8 / (1 + 12Σd)`. The gradient term adds the squared responses
+of the two unnormalized Sobel filters on the RGB residual divided by 128.
+The edge error column uses the same 20-level threshold as `details.py`.
+The trial improved that metric on average while usually losing S2.
+These numbers describe one final palette update on a fixed index map.
+Alternating palette and index updates could give different results.
+
+### Index experiment
+
+For each interior dot in a complete 4×4 box, try the available inks.
+Changing one pixel by RGB vector `d` adds `d` to each of its four signed
+step errors. The change in their combined squared error is
+`2 dot(sum, d) + 4 dot(d, d)`. Test ordinary RGB error and a second
+version with an extra weight of eight on brightness. Check the actual
+pixel color too. Compare the aligned 2×2 and 4×4 mixtures in linear
+light, giving more weight to tone in shadows. Update the residuals
+immediately so adjacent changes see the current image.
+
+Both trials start from the same finished frame. One allows 0.25 extra
+levels of mean luma error in each 8×8 tile, scaled by its actual area.
+The other allows no extra tile error and rejects a change that worsens
+any strong step. Both leave faint shadow strokes alone. A first build
+raised the Stucki detail fixture score while failing its thin-line
+contrast check. Preserving the prior result on both sides of steps of
+at least four levels between pixels below 32 fixed that regression.
+
+Keep a trial only if it improves S2 and passes the whole-frame checks for
+contrast, dark steps, local tone, RGB error and false edges. This runs
+after automatic 4–64 color Amiga fitting, and on the regular OCS EHB
+diffusion path. The indices still refer to the original base and half-brite
+pens. Pixels in the outermost row and column on each side, and incomplete
+4×4 boxes, keep their original indices.
+
+### Verification
+
+Run `ctest --test-dir build --output-on-failure -R 'adaptive-quantization|indexed-(channel|refill)-detail'`.
+The color-step test compares two synthetic patterns at 157×111 with the
+single-quantizer OCS result. It checks displayed RGB error, signed RGB
+step error and CLI/API agreement, including partial tiles.
+
+### Paired results
+
+The first 104 rows in [color-steps.csv](color-steps.csv) repeat the
+adaptive quantization benchmark above. All 104 baseline scores matched
+the earlier run. I added 12 images at 192×128 with 8 and 32 OCS colors
+and 64 AGA colors, then tried EHB on the original 16 small images. The
+CSV gives the exact flags and input path for each pair. For example,
+to repeat the 16-color macaw comparison with a build of dfc334c7 in
+`$BASE`, run the following from the repository root.
+
+```sh
+python3 experiments/encoding-quality/bench.py "$BASE" build/png2amiga \
+  --inputs examples/macaw.jpg --out build/color-macaw.json \
+  --flags --mode lores --depth 4 --width 320 --height 224
+```
+
+S2 gains use scores rounded by the CLI to two decimals. Each pair ran
+once, alternating which binary went first. The time ratio is the median
+of candidate time divided by baseline time for each pair. Other builds
+and tests ran concurrently, so small timing differences are inconclusive.
+
+| Cases | Higher | Tied | Lower | Mean S2 gain | Largest gain | Time ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 160×112 OCS and AGA | 55 | 25 | 0 | 0.145 | 1.14 | 0.999 |
+| 320×224 OCS | 10 | 14 | 0 | 0.150 | 1.72 | 1.007 |
+| 192×128 OCS and AGA | 21 | 15 | 0 | 0.298 | 2.75 | 1.007 |
+| 160×112 EHB | 7 | 9 | 0 | 0.072 | 0.58 | 1.025 |
+| All cases | 93 | 63 | 0 | 0.173 | 2.75 | 1.008 |
+
+Of the 63 ties, 62 PNGs were byte-identical. The 4-color version of
+`electrichues02.jpg` changed despite the rounded tie. Across all 156
+pairs, the mean fraction of changed pixels was 0.56%. The largest gain
+was on `block-lowres/golden3.jpeg` at 8 colors, where changing 681 of
+24,576 pixels raised S2 from 32.07 to 34.82. Total run time rose 1.6%.
+
+For a separate check, I saved the prepared linear RGB source immediately
+before the new pass and converted it to sRGB on a 0–255 scale. I used
+`details.native` to undo preview scaling and measured root mean squared
+error for both RGB values and signed horizontal and vertical RGB steps.
+Both errors fell on all 94 changed images. Averaging per-image relative
+changes over 154 captures, including unchanged images, RGB error fell
+0.36% and step error fell 0.74%. The two transparent logo conversions
+skipped the fit, so their error columns are empty. Both PNGs were
+byte-identical to the baseline.
+
+This is a development benchmark. The score is part of the selection
+rule, and the two error measures also inform pixel choices. The numbers
+do not measure viewer preference.

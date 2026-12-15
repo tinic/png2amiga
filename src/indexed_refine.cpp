@@ -1529,6 +1529,152 @@ void refine_two_inks(const Image& source,
     }
 }
 
+// Reassign dots on a fixed hardware palette. Compare full RGB differences
+// to protect edges that have little luma contrast. Keep running errors for
+// aligned 2x2 and 4x4 mixtures in linear light and for 8x8 tone in byte luma.
+static void refine_color_steps(const Image& source,
+                               const dither::PrecomputedImage& image,
+                               const ssimulacra2::PrecomputedSource& ref,
+                               const std::vector<Color3f>& colors,
+                               dither::DitherResult& output,
+                               float best) {
+    const auto w = image.width, h = image.height;
+    const DotImage input(image, colors);
+    const auto& rgb = input.rgb;
+    const auto& levels = input.inks;
+    const auto pitch = (w + 7) / 8;
+    std::vector<int> balance(pitch * ((h + 7) / 8));
+    for (std::size_t i = 0; i < output.indices.size(); ++i)
+        balance[(i / w / 8) * pitch + i % w / 8] += levels[output.indices[i]] - input.source[i];
+
+    auto squared = [](Color3f c) {
+        return c.r * c.r + c.g * c.g + c.b * c.b;
+    };
+    auto dot = [](Color3f a, Color3f b) {
+        return a.r * b.r + a.g * b.g + a.b * b.b + 8 * luma_of(a) * luma_of(b);
+    };
+    auto fit_block = [&](std::vector<std::uint8_t>& pixels,
+                         std::size_t x,
+                         std::size_t y,
+                         int& tone,
+                         int budget,
+                         bool protect_edges) {
+        auto position = [&](std::size_t p) {
+            return (y + p / 4) * w + x + p % 4;
+        };
+        auto quadrant = [](std::size_t p) {
+            return (p / 8) * 2 + (p % 4) / 2;
+        };
+        Color3f total{};
+        std::array<Color3f, 4> parts{};
+        for (std::size_t p = 0; p < 16; ++p) {
+            const auto i = position(p);
+            const auto d = colors[pixels[i]] - source.pixels()[i];
+            total += d;
+            parts[quadrant(p)] += d;
+        }
+        for (std::size_t p = 0; p < 16; ++p) {
+            const auto i = position(p);
+            if (i < w || i + w >= pixels.size() || i % w == 0 || i % w == w - 1) continue;
+            const auto old = pixels[i];
+            auto& part = parts[quadrant(p)];
+            const auto local = rgb[old] - image.image_s[i];
+            const std::array neighbors{i - w, i + w, i - 1, i + 1};
+            // Leave the previous stroke fit intact on faint shadow lines.
+            // Their signed contrast can fall even as mean edge error improves.
+            if (input.source[i] < 32 * 10000 &&
+                std::any_of(
+                    neighbors.begin(),
+                    neighbors.end(),
+                    [&](std::size_t q) {
+                        return input.source[q] < 32 * 10000 &&
+                               std::abs(input.source[i] - input.source[q]) >= 4 * 10000;
+                    }))
+                continue;
+            Color3f gradient = local * 4;
+            for (auto q : neighbors)
+                gradient -= rgb[pixels[q]] - image.image_s[q];
+            auto choice = old;
+            float cost = 0;
+            // Retain small changes of tone in the shadows.
+            const float weight = 0.5f / (0.1f + luma_of(source.pixels()[i]));
+            for (std::size_t j = 0; j < colors.size(); ++j) {
+                const int change = levels[j] - levels[old];
+                if (j == old || std::abs(tone + change) > budget) continue;
+                const auto d = rgb[j] - rgb[old];
+                if (squared(local + d) > squared(local) ||
+                    squared(gradient + d * 4) > squared(gradient))
+                    continue;
+                // Changing one dot by d adds d to all four signed
+                // step errors. Their squared error changes by
+                // 2*dot(sum,d) + 4*dot(d,d), including cross terms.
+                const float edges = 2 * dot(gradient, d) + 4 * dot(d, d);
+                if (edges > 0) continue;
+                const auto e = colors[j] - colors[old];
+                const float small = 2 * dot(part, e) + dot(e, e);
+                const float large = 2 * dot(total, e) + dot(e, e);
+                if (small > 0 || large > 0) continue;
+                // A 4x4 region has four times the area of a 2x2 region.
+                const float delta = edges + weight * (small + 0.25f * large);
+                if (delta >= cost) continue;
+                if (protect_edges &&
+                    std::any_of(neighbors.begin(), neighbors.end(), [&](std::size_t q) {
+                        const auto step = input.source[i] - input.source[q];
+                        const auto residual = levels[old] - levels[pixels[q]] - step;
+                        return std::abs(step) >= 20 * 10000 &&
+                               std::abs(residual + change) > std::abs(residual);
+                    }))
+                    continue;
+                choice = static_cast<std::uint8_t>(j);
+                cost = delta;
+            }
+            if (choice == old) continue;
+            const auto e = colors[choice] - colors[old];
+            tone += levels[choice] - levels[old];
+            pixels[i] = choice;
+            total += e;
+            part += e;
+        }
+    };
+    const auto limit = detail_error(image, colors, output);
+    const auto returns = edge_returns(image, colors, output);
+    const auto rgb_limit = color_error(image, colors, output);
+    std::vector<std::uint8_t> winner;
+    for (bool protect_edges : {false, true}) {
+        auto trial = output;
+        auto& pixels = trial.indices;
+        auto tone = balance;
+        // The first pass allows a quarter of one luma level per tile
+        // pixel. The second also protects each strong step individually.
+        for (std::size_t y = 0; y + 4 <= h; y += 4) {
+            for (std::size_t x = 0; x + 4 <= w; x += 4) {
+                const auto tile = y / 8 * pitch + x / 8;
+                const auto tile_width = std::min<std::size_t>(8, w - (x / 8) * 8);
+                const auto tile_height = std::min<std::size_t>(8, h - (y / 8) * 8);
+                const int area = static_cast<int>(tile_width * tile_height);
+                const int budget = std::abs(balance[tile]) + (protect_edges ? 0 : area * 2500);
+                fit_block(pixels, x, y, tone[tile], budget, protect_edges);
+            }
+        }
+        if (pixels == output.indices || pixels == winner) continue;
+        const auto error = detail_error(image, colors, trial);
+        if (!error.preserves_contrast(limit) || edge_returns(image, colors, trial) > returns ||
+            color_error(image, colors, trial) > rgb_limit)
+            continue;
+        const auto score = score_indexed(ref, colors, pixels);
+        if (score > best + 0.001f) {
+            best = score;
+            winner = std::move(pixels);
+        }
+    }
+    if (winner.empty()) return;
+    output.indices = std::move(winner);
+    output.total_error = 0;
+    for (std::size_t i = 0; i < output.indices.size(); ++i)
+        output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
+                                                                  colors[output.indices[i]]);
+}
+
 // Keep the ordinary fit as a fallback. Screen alternative starting palettes
 // with one actual dither, then pay for joint spatial fitting only once more,
 // and only for a promising seed.
@@ -1575,8 +1721,8 @@ void fit_plain(const Image& source,
     ref.prepare(source.pixels(), source.width(), source.height());
     const auto initial = score_indexed(ref, displayed(palette.colors), output.indices);
     finish(palette.colors, output);
-    const auto original = displayed(palette.colors);
-    const auto baseline = score_indexed(ref, original, output.indices);
+    auto original = displayed(palette.colors);
+    auto baseline = score_indexed(ref, original, output.indices);
     // Compare seeds before spatial fitting. Allow close challengers when
     // the ordinary fit gains little, but cap the deficit on difficult images.
     auto rank = std::clamp(initial, baseline - 6.f, baseline - 2.f);
@@ -1611,28 +1757,35 @@ void fit_plain(const Image& source,
             frame = std::move(dots);
         }
     }
-    if (contender.colors.empty()) return;
-    finish(contender.colors, frame);
-    const auto candidate = displayed(contender.colors);
-    if (!(score_indexed(ref, candidate, frame.indices) > baseline + 0.001f)) return;
-
-    // Large palette changes can gain S2 by smoothing out strokes. Limit
-    // lost contrast and edge error in byte luma, plus the change in local
-    // differences across the full image and within shadows.
     dither::PrecomputedImage image;
     image.build(source);
-    const auto before = detail_error(image, original, output);
-    const auto after = detail_error(image, candidate, frame);
-    if (after.edge_mae > before.edge_mae + 0.5f || after.edge_loss > before.edge_loss + 0.25f ||
-        after.steps > before.steps + before.steps / 10 ||
-        after.dark > before.dark + before.dark / 5)
-        return;
-    // Also limit false edges beside a sharp transition.
-    const auto returns = edge_returns(image, original, output);
-    if (edge_returns(image, candidate, frame) > returns + returns / 10) return;
-    palette.name = std::move(contender.name);
-    palette.colors = std::move(contender.colors);
-    output = std::move(frame);
+    auto try_contender = [&] {
+        if (contender.colors.empty()) return;
+        finish(contender.colors, frame);
+        auto candidate = displayed(contender.colors);
+        const auto score = score_indexed(ref, candidate, frame.indices);
+        if (!(score > baseline + 0.001f)) return;
+
+        // Large palette changes can gain S2 by smoothing out strokes. Limit
+        // lost contrast and edge error in byte luma, plus the change in local
+        // differences across the full image and within shadows.
+        const auto before = detail_error(image, original, output);
+        const auto after = detail_error(image, candidate, frame);
+        if (after.edge_mae > before.edge_mae + 0.5f || after.edge_loss > before.edge_loss + 0.25f ||
+            after.steps > before.steps + before.steps / 10 ||
+            after.dark > before.dark + before.dark / 5)
+            return;
+        // Also limit false edges beside a sharp transition.
+        const auto returns = edge_returns(image, original, output);
+        if (edge_returns(image, candidate, frame) > returns + returns / 10) return;
+        palette.name = std::move(contender.name);
+        palette.colors = std::move(contender.colors);
+        output = std::move(frame);
+        original = std::move(candidate);
+        baseline = score;
+    };
+    try_contender();
+    refine_color_steps(source, image, ref, original, output, baseline);
 }
 
 void refine_regular(const Image& source,
@@ -2278,6 +2431,9 @@ void refine_regular(const Image& source,
         refine_detail();
     }
     recover_strokes(source, colors, output, settings, precomputed, ref);
+    if (ehb)
+        refine_color_steps(
+            source, precomputed, ref, colors, output, score_indexed(ref, colors, output.indices));
 }
 }  // namespace png2amiga::palette_pairs
 

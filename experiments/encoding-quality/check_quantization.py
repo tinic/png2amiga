@@ -65,6 +65,49 @@ def check(cli, api, folder):
             raise AssertionError("Locked entry moved during palette fitting")
 
 
+def check_color_steps(cli, api, folder):
+    """Check RGB step error at native resolution, including partial tiles."""
+    y, x = np.indices((111, 157))
+    red = x * 3 % 256
+    stripes = np.stack([red, 100 + (x + y) // 5 % 2 * 67 - red * 0.29, y * 2], axis=-1)
+    checker = np.stack([x * 255 // 156, y * 255 // 110, (x // 4 + y // 4) % 2 * 48 + 120], axis=-1)
+    source = folder / "color-steps.png"
+    preview = folder / "dots.png"
+    api_preview = folder / "api-dots.png"
+    improved = False
+    for depth, pattern in [(2, checker), (5, stripes)]:
+        pixels = pattern.astype(np.uint8)
+        Image.fromarray(pixels).save(source)
+        flags = ["--mode", "lores", "--depth", str(depth), "--width", "157", "--height", "111"]
+
+        def run(choice):
+            score = encode(cli, source, preview, [*flags, "--quantizer", choice])["s2"]
+            with Image.open(preview) as png:
+                palette = png.getpalette()
+                decoded = native(np.array(png.convert("RGB")), *pixels.shape[:2])
+            residual = decoded.astype(np.int32) - pixels
+            steps = sum(np.sum(np.diff(residual, axis=axis) ** 2) for axis in (0, 1))
+            return score, palette, decoded, np.sum(residual ** 2), steps
+
+        before, original, _, color, steps = run("ocs-bruteforce")
+        after, palette, decoded, new_color, new_steps = run("auto")
+        print("color steps", depth, before, after, steps, new_steps)
+        if after < before:
+            raise AssertionError("Color step fit lowered the displayed score")
+        # On a different build the automatic search can select another
+        # palette. Only compare fixed-palette errors when the inks agree.
+        if palette == original:
+            if new_color > color or new_steps > steps:
+                raise AssertionError("Fixed-palette substitution increased RGB or gradient error")
+            improved |= bool(new_steps < steps and after > before)
+        subprocess.run([api, "--apply-tuning", *flags, source, api_preview], check=True)
+        with Image.open(api_preview) as png:
+            np.testing.assert_array_equal(decoded, np.array(png.convert("RGB")))
+    if not improved:
+        raise AssertionError("Neither pattern improved with its original palette")
+
+
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         check(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(tmp))
+        check_color_steps(Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve(), Path(tmp))

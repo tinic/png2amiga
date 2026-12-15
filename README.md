@@ -282,6 +282,14 @@ use `--quantizer ocs-bruteforce`. An explicit quantizer, `--refine 0`, a
 supplied palette, reserved slots, range matching, seamless tiling or dual
 playfield mode skips this comparison. Locked colors stay in place.
 
+After that comparison, the encoder tries changing individual pixel
+indices while keeping the palette fixed. It checks color differences
+between neighbors and the colors they mix into over 2×2 and 4×4 areas.
+This can reduce stray dots along a color boundary even when both sides
+have similar brightness. It protects faint lines in shadows and keeps
+a change only when the whole image scores higher and passes the detail
+checks. Regular OCS Extra Half-Brite diffusion uses this step too.
+
 For black and white it also tries shifting the threshold according to
 local contrast and alternating its position between neighboring pixels.
 This can make a checker pattern more visible in midtones. The encoder
