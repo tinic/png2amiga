@@ -429,8 +429,6 @@ Result<CgaTextResult> encode(const Image& image,
         result.data.assign(cols * rows * 2, 0);
         result.cols = cols;
         result.rows = rows;
-        // Always 2 hardware scanlines per cell — the encoder operates in
-        // hardware-pixel space, so cell_height_scanlines == cell_h.
         result.cell_height_scanlines = cell_h;
         result.font_height = font.glyph_height;
         result.scanline_offset = static_cast<std::uint8_t>(offset);
@@ -1045,9 +1043,14 @@ Result<CgaTextResult> encode(const Image& image,
 
     if (refine_cells) {
         std::vector<cell_refine::Pattern> pats;
-        for (auto ch : chars)
-            pats.push_back(
-                {palette::glyph_fg_mask(font, ch, cell_h, best_result.scanline_offset), ch});
+        // Many ROM characters share the visible scanlines (only 40
+        // distinct masks at height one). Keep the first legal code for
+        // each mask, matching the exhaustive search's tie order.
+        for (auto ch : chars) {
+            auto mask = palette::glyph_fg_mask(font, ch, cell_h, best_result.scanline_offset);
+            if (std::none_of(pats.begin(), pats.end(), [mask](auto p) { return p.mask == mask; }))
+                pats.push_back({mask, ch});
+        }
         std::vector<cell_refine::Cell> cells;
         for (std::size_t i = 0; i < best_result.data.size(); i += 2) {
             auto ch = best_result.data[i], attr = best_result.data[i + 1];
@@ -1056,8 +1059,30 @@ Result<CgaTextResult> encode(const Image& image,
                              static_cast<std::uint8_t>(attr >> 4),
                              ch});
         }
-        best_result.total_error = cell_refine::refine(
+        // Start both objectives at the same legal screen. Each fit also
+        // compares against that screen, so ties retain the RGB result.
+        auto luma_cells = cells;
+        cell_refine::Fit luma{};
+        auto fit_luma = [&] {
+            luma = cell_refine::refine<cell_refine::Search::cga_luma>(
+                image, best_result.palette, cell_h, pats, luma_cells);
+        };
+        // Both fits need full-frame S2 scratch space. Limit concurrent
+        // fits to a standard CGA frame or smaller for freeform maps.
+        std::jthread worker;
+        if (disp_w * disp_h <= 640 * 200 && std::thread::hardware_concurrency() > 1)
+            worker = std::jthread(fit_luma);
+        else
+            fit_luma();
+        const auto rgb = cell_refine::refine<cell_refine::Search::cga_rgb>(
             image, best_result.palette, cell_h, pats, cells);
+        if (worker.joinable()) worker.join();
+        if (luma.s2 > rgb.s2) {
+            cells = std::move(luma_cells);
+            best_result.total_error = luma.error;
+        } else {
+            best_result.total_error = rgb.error;
+        }
         for (std::size_t i = 0; i < cells.size(); ++i) {
             best_result.data[2 * i] = cells[i].ch;
             best_result.data[2 * i + 1] = static_cast<std::uint8_t>((cells[i].bg << 4) |

@@ -7274,3 +7274,66 @@ Both WebAssembly builds passed `check-wasm.mjs`, including the SIMD
 and scalar paths. Chromium passed the two preview smoke tests. The
 comparison viewer loaded the prepared input and both PNGs for all
 41 changed outputs.
+
+## 2026-12-15 · IBM CGA text
+
+Compared with f567a03d using Apple Clang Release on ARM64. Both builds
+used `--cell-refine`, the default binomial kernel and the standard screen
+dimensions. To repeat the comparison, set `BASE` to the old CLI and run
+
+```sh
+for grid in 80x200 80x100 80x50 80x25 40x200 40x100
+do
+  python3 experiments/encoding-quality/bench.py "$BASE" build/png2amiga \
+    --inputs examples/maui.jpg examples/asterix.png examples/electrichues02.jpg \
+      examples/ramps.png examples/chuck29.png examples/macaw.jpg \
+    --out "build/text-$grid.json" --flags --mode "cga-text$grid" --cell-refine
+done
+```
+
+The hardware displays the first 1, 2, 4 or 8 scanlines of each 8×8 ROM
+character. At height one the 256 codes produce just 40 distinct masks.
+Refinement keeps the first permitted code for each distinct mask. For
+each foreground it first considers the best possible continuous background.
+If even that color cannot win, the search skips the 16 hardware backgrounds.
+
+The second fit adds eight times the squared brightness difference to
+linear RGB error after the same global 3×3 blur. Brightness uses weights
+of 0.25, 0.67 and 0.08 for red, green and blue. Applying a power curve
+before the blur or adding unfiltered dot error was less consistent in
+the exploratory runs. Each fit starts from the same hardware screen.
+The winner must beat the unrefined and previous RGB fits on S2.
+
+| Grid | Mean S2 gain | Dots changed | Before (ms) | After (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| 80×200 | 3.90 | 31.1% | 1156 | 181 |
+| 80×100 | 5.56 | 21.6% | 705 | 224 |
+| 80×50 | 4.97 | 21.2% | 335 | 218 |
+| 80×25 | 3.00 | 19.4% | 307 | 230 |
+| 40×200 | 4.48 | 32.0% | 593 | 108 |
+| 40×100 | 6.27 | 22.9% | 354 | 125 |
+
+35 of 36 S2 scores increased. The 80×25 rendering of `chuck29.png` stayed
+identical. Mean S2 rose by 4.70 points and mean PSNR fell by 0.50 dB.
+S2 is part of the selection rule. It rewards the added brightness detail
+even when individual colors become less accurate.
+
+For a separate check I decoded the character and attribute pairs with
+the ROM font and compared the result with the prepared input saved as
+an 8-bit PNG. After a 3×3 binomial blur in linear light with replicated
+edges, I measured absolute OKLab lightness error and Euclidean distance
+in the two chromatic channels. Averaging relative changes over the 36
+cases, lightness error fell 9.1%, chromatic error rose 10.6% and overall
+OKLab distance rose 0.2%. On average 24.7% of native dots changed color.
+Both sets of 36 raw exports reproduced their respective previews.
+
+An additional freeform check used `--width 157 --height 117` with
+`brick.png`, `logo.png`, `fantasy.png`, `shooter.png`, `makena.jpg` and
+`lovers.jpg`. Across the six modes, 17 scores rose and 19 tied to two
+decimals. With explicit dimensions, the 40- and 80-column modes share
+the same grid at a given cell height.
+
+The table reports median wall time across six images for each grid.
+The two CLIs ran in alternating order, one process at a time. These
+timings include image loading and PNG export. Standard screens can run
+the two fits concurrently. Larger maps run sequentially to limit memory.

@@ -20,13 +20,13 @@ using ProgressCb = std::function<void(float fraction, std::string_view stage_nam
 
 // Per-cell error metric driving the brute-force glyph + (fg, bg) search.
 //
-//   mse  — sum of squared OKLab distances per sub-pixel. Optimized in
+//   mse  — sum of squared linear RGB distances per dot. Optimized in
 //          parallel via the sum-decomposition trick (independent argmins
-//          for fg and bg). Default; pairs naturally with pixel-level
+//          for fg and bg). Pairs naturally with pixel-level
 //          dithering on the input (the encoder picks the dominant 2
 //          colors per cell to match a pre-dithered image).
 //
-//   blur — Pappas-Neuhoff perceptual halftoning. Both source and the
+//   blur — Pappas-Neuhoff perceptual halftoning (default). Both source and the
 //          rendered cell are convolved with a 3×3 binomial low-pass
 //          (≈ HVS contrast sensitivity) before MSE is taken. Encoder
 //          naturally picks checker glyphs that *look* right post-blur,
@@ -80,7 +80,7 @@ struct CgaTextResult {
     std::vector<std::uint8_t> data;
     std::size_t cols{};
     std::size_t rows{};
-    std::size_t cell_height_scanlines{};  // 1 or 2
+    std::size_t cell_height_scanlines{};  // 1, 2, 4 or 8
     std::size_t font_height{};            // 8 (CGA) or 14 (EGA)
     // Which scanline(s) of each glyph are used for display. The CRTC lets
     // you configure the character row start at runtime, so we pick the

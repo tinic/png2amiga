@@ -2621,6 +2621,11 @@ sys.exit(0 if ok else 1)")
                 --api $<TARGET_FILE:api_pipeline_smoke> --mode ${_mode}
                 --input ${CMAKE_SOURCE_DIR}/examples/maui.jpg)
     endforeach()
+    foreach(_rows IN ITEMS 200 100 50 25)
+        add_test(NAME "api-equiv-cga-text80x${_rows}-freeform"
+            COMMAND ${_equiv_chk} --in ${_pal_makena_in} -- --mode cga-text80x${_rows}
+                --width 93 --height 69 --cell-refine)
+    endforeach()
     foreach(_mode IN ITEMS c64-charset-hires c64-charset-multicolor)
         add_test(NAME "cell-refine-budget-${_mode}"
             COMMAND ${PNG2AMIGA_PYTHON} ${CMAKE_SOURCE_DIR}/tools/check_cell_refine_replay.py
@@ -2668,7 +2673,9 @@ sys.exit(0 if ok else 1)")
     set_tests_properties(cell-refine-rejects-amiga cell-refine-rejects-mse
         PROPERTIES WILL_FAIL TRUE)
     foreach(_case IN ITEMS "thomson-to7-320x16|maui.jpg|25"
-                           "cga-text80x100|maui.jpg|5"
+                           "cga-text80x100|maui.jpg|12"
+                           "cga-text80x50|maui.jpg|7"
+                           "cga-text80x25|maui.jpg|3"
                            "thomson-to7-320x16|brick.png|0")
         string(REPLACE "|" ";" _parts "${_case}")
         list(GET _parts 0 _mode)

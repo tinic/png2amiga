@@ -618,18 +618,9 @@ TargetDims compute_target_dims(std::size_t src_w,
         return {tw, th};
     }
 
-    // cga-text80x100 freeform: --width / --height treats source as
-    // square-pixel and the cell grid is 8 × cell_h_src (cell_h_src=2 for
-    // canonical 200-line buffer, =4 for any other size). Preserve source
-    // aspect (target_h = target_w / src_aspect) — same rule the CLI's
-    // main.cpp applies. Pad up to 8×4 alignment so the encoder accepts.
-    bool cga_text_freeform = amiga::is_cga_text(mode) && (have_w || have_h);
-    if (cga_text_freeform) {
-        constexpr std::size_t kCellW = 8;
-        constexpr std::size_t kCellH = 4;
-        auto round_up = [](std::size_t v, std::size_t s) {
-            return ((v + s - 1) / s) * s;
-        };
+    // Like the CLI, resize in square source pixels first. Pad to the
+    // selected character grid only after averaging pairs of source rows.
+    if (amiga::is_cga_text(mode) && (have_w || have_h)) {
         std::size_t tw = have_w ? static_cast<std::size_t>(options.width) : 0;
         std::size_t th = have_h ? static_cast<std::size_t>(options.height) : 0;
         if (!have_w) {
@@ -638,9 +629,7 @@ TargetDims compute_target_dims(std::size_t src_w,
         if (!have_h) {
             th = static_cast<std::size_t>(std::lround(static_cast<double>(tw) / src_aspect));
         }
-        if (tw == 0) tw = kCellW;
-        if (th == 0) th = kCellH;
-        return {round_up(tw, kCellW), round_up(th, kCellH)};
+        return {std::max<std::size_t>(tw, 1), std::max<std::size_t>(th, 1)};
     }
 
     bool charset_freeform = amiga::is_c64_charset(mode) && (have_w || have_h);
@@ -1501,7 +1490,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
                            amiga::is_snes(mode) || amiga::is_genesis(mode) || amiga::is_gba(mode) ||
                            (amiga::is_thomson(mode) || amiga::is_msx(mode) || amiga::is_retro_raster(mode)) || amiga::is_ted(mode) ||
                            amiga::is_sms(mode) || amiga::is_cpc(mode);
-    // cga-text accepts arbitrary multiples of 8×2 in freeform (--width
+    // CGA text accepts arbitrary whole cells in freeform (--width
     // / --height set). Don't center-pad freeform input up to the
     // canonical 640×200 buffer — that would silently turn a 200×400
     // target back into 640×200 and the encoder would produce 80×100
@@ -1705,10 +1694,10 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
             }
             *image = std::move(halved);
         }
-        // Pad to encoder's 8×2 cell grid.
+        // The ROM contributes 1, 2, 4 or 8 scanlines per character.
         {
             constexpr std::size_t cw = 8;
-            constexpr std::size_t ch = 2;
+            const std::size_t ch = amiga::cga_text_cell_height(mode);
             std::size_t pw = ((image->width() + cw - 1) / cw) * cw;
             std::size_t ph = ((image->height() + ch - 1) / ch) * ch;
             if (pw != image->width() || ph != image->height()) {
@@ -1772,7 +1761,7 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
         if (!res) return std::unexpected{res.error()};
         auto preview = cga_text::render(*res);
         // No post-double here: result.rendered stays at hardware-pixel
-        // dims (cols*8 × rows*2). The display layer un-halves freeform
+        // dims (cols*8 × rows*cell_h). The display layer un-halves freeform
         // via sy=2 in paintPreviewCanvas (web) / scale_for_display
         // (CLI). Doubling here would compound with that and produce a
         // 2× overstretch.

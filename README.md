@@ -507,7 +507,11 @@ S2 and passes checks on edges, shadows, local tone and color cast.
 `--cell-refine` optionally refines colors and pixel patterns across cell
 boundaries in TO7/70, TO8 forme-couleur, CGA text, all C64 modes, and TED
 hires/multicolor. Short two-color cells and CGA glyphs use a global 3×3
-binomial blur in linear RGB. The larger C64/TED cells also try OKLab,
+binomial blur in linear RGB. CGA text also tries a fit that gives extra
+weight to brightness differences. Both fits start from the same screen,
+search only distinct visible ROM patterns and keep the foreground and
+background colors within the fixed 16-color palette. The original screen
+and both fits compete on whole-image S2. The larger C64/TED cells also try OKLab,
 alternating color and bitmap/glyph updates for up to four passes and
 retaining the best S2 checkpoint. Shared background registers remain
 shared; writable charset bits change together at every use of the glyph,

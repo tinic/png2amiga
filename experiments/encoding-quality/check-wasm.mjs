@@ -31,12 +31,30 @@ async function checkCga(encoder) {
   }
 }
 
+// Freeform CGA text averages source rows in pairs, then pads to the
+// visible ROM height. Check the preview and exported character count.
+async function checkCgaText(encoder) {
+  const image = new Uint8Array(await readFile('examples/maui.jpg'))
+  for (const grid of ['80x200', '80x100', '80x50', '80x25', '40x200', '40x100']) {
+    const opts = { mode: 'cga-text' + grid, cellRefine: true, width: 93, height: 69 }
+    const frame = encoder.convertRGBA(image, opts)
+    const raw = encoder.convertRaw(image, opts)
+    for (const result of [frame, raw]) assert.ok(!result.error, result.error)
+    const cellHeight = 200 / Number(grid.split('x')[1])
+    const rows = Math.ceil(35 / cellHeight)
+    assert.equal(frame.width, 96)
+    assert.equal(frame.height, rows * cellHeight)
+    assert.equal(raw.data.length, 12 * rows * 2)
+  }
+}
+
 const image = new Uint8Array(await readFile('examples/chuck29.png'))
 for (const name of ['png2amiga', 'png2amiga-nosimd']) {
   const path = resolve('build-wasm', name)
   const { default: create } = await import(pathToFileURL(path + '.js').href)
   const encoder = await create({ wasmBinary: await readFile(path + '.wasm') })
   await checkCga(encoder)
+  await checkCgaText(encoder)
   // Compare against the single-quantizer fallback within each WASM build.
   const photo = new Uint8Array(await readFile('examples/makena.jpg'))
   const plain = { mode: 'lores', depth: 4, width: 160, height: 112, refineIterations: 8 }
