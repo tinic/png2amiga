@@ -416,6 +416,89 @@ int byte_luma(Color3f s) {
     return 2126 * byte(s.r) + 7152 * byte(s.g) + 722 * byte(s.b);
 }
 
+enum class DotAxis { horizontal, vertical, both };
+
+struct DotSearch {
+    DotAxis axis = DotAxis::both;
+    std::size_t side = 4;
+    std::size_t distance = 1;
+    int min_contrast = -255;
+    const dither::DitherResult* phase = nullptr;
+};
+
+// Exchange black and white dots within an 8x8 tile. With binary output
+// a brighter endpoint cannot turn black without losing a correct step
+// or reversing a flat one. Likewise for a darker endpoint turning white.
+bool exchange_dots(const std::vector<int>& source,
+                   std::size_t w,
+                   dither::DitherResult& frame,
+                   const DotSearch& search) {
+    const auto [axis, side, distance, min_contrast, phase] = search;
+    constexpr int white = 255 * 10000;
+    auto& dots = frame.indices;
+    const auto h = source.size() / w;
+    // The sum of residuals over every side x side box containing this
+    // dot is a separable tent filter. Only consider complete neighborhoods.
+    const auto radius = side - 1;
+    // With side at most four the weight sum is at most 4^4, so
+    // even the difference of two filtered residuals fits in an int.
+    auto weight = [side](std::size_t x) {
+        return static_cast<int>(std::min(x + 1, 2 * side - x - 1));
+    };
+    auto residual = [&](std::size_t i) {
+        int sum = 0;
+        const auto start = i - radius * (w + 1);
+        for (std::size_t y = 0; y <= 2 * radius; ++y) {
+            int row = 0;
+            for (std::size_t x = 0; x <= 2 * radius; ++x) {
+                const auto j = start + y * w + x;
+                row += weight(x) * (white * dots[j] - source[j]);
+            }
+            sum += weight(y) * row;
+        }
+        return sum;
+    };
+    bool changed = false;
+    auto exchange_pair = [&](std::size_t i, std::size_t j) {
+        if (dots[i] == dots[j]) return;
+        if (phase && (dots[i] == phase->indices[i] || dots[j] == phase->indices[j])) return;
+        if (!dots[i]) std::swap(i, j);
+        if (source[j] - source[i] < min_contrast * 10000) return;
+
+        int steps = 0, edges = 0;
+        auto check = [&](std::size_t a, std::size_t b) {
+            for (auto k : {a - 1, a + 1, a - w, a + w}) {
+                const int step = source[a] - source[k];
+                if ((dots[a] ? step : -step) >= 4 * 10000) return false;
+                if (k == b && a == j) continue;  // Shared step counted at i.
+                const int before = dots[a] - dots[k];
+                const int after = dots[b] - (k == b ? dots[a] : dots[k]);
+                const int delta = std::abs(white * after - step) - std::abs(white * before - step);
+                steps += delta;
+                if (std::abs(step) >= 20 * 10000) edges += delta;
+            }
+            return true;
+        };
+        if (!check(i, j) || !check(j, i) || edges > 0 || steps > 0) return;
+        // Shared boxes cancel. Each dot belongs to side * distance
+        // unshared boxes. Expand the squared errors for a -white and
+        // a +white change and divide the difference by 2 * white.
+        if (residual(i) - residual(j) <= white * static_cast<int>(side * distance)) return;
+        std::swap(dots[i], dots[j]);
+        changed = true;
+    };
+    for (auto y = radius; y + radius < h; ++y) {
+        for (auto x = radius; x + radius < w; ++x) {
+            const auto i = y * w + x;
+            if (axis != DotAxis::vertical && x % 8 + distance < 8 && x + distance + radius < w)
+                exchange_pair(i, i + distance);
+            if (axis != DotAxis::horizontal && y % 8 + distance < 8 && y + distance + radius < h)
+                exchange_pair(i, i + distance * w);
+        }
+    }
+    return changed;
+}
+
 // Compare two complete diffusion patterns on the same hardware palette.
 // Keep small groups of dots together, since their mean can reproduce a
 // shade that no individual dot can. Never increase a patch's tone error.
@@ -893,6 +976,42 @@ void refine_regular(const Image& source,
         refine_patches(Patches::luma);
         refine_patches(Patches::color);
         refine_patches(Patches::nested);
+        // Only the automatic Amiga one-plane path uses fixed black
+        // and white in this order. Keep the finished diffusion as the
+        // starting point and the detail limit for every exchange pass.
+        if (search == RegularSearch::indexed) {
+            const auto start = best;
+            const auto original = output;
+            std::vector<int> levels;
+            levels.reserve(output.indices.size());
+            for (const auto& pixel : precomputed.image_s)
+                levels.push_back(byte_luma(pixel));
+            patch_limit = detail_error(precomputed, colors, output);
+            return_limit = edge_returns(precomputed, colors, output);
+            auto pairs = [&](DotSearch options, int passes = 1) {
+                auto trial = original;
+                for (int pass = 0; pass < passes; ++pass) {
+                    if (!exchange_dots(levels, source.width(), trial, options)) break;
+                    const auto error = detail_error(precomputed, colors, trial);
+                    if (error.preserves(*patch_limit) && preserves_steps(error) &&
+                        preserves_returns(trial))
+                        test(colors, trial);
+                }
+            };
+            // Balance overlapping boxes first. Then target weak and
+            // strong strokes separately or follow a second diffusion
+            // pattern of the requested kernel on just one axis.
+            pairs({}, 2);
+            pairs({.side = 2, .min_contrast = 4});
+            const auto phase = diffuse(precomputed, colors, settings, 0, 0, true, 1, true);
+            for (auto axis : {DotAxis::horizontal, DotAxis::vertical}) {
+                pairs({.axis = axis, .min_contrast = 4});
+                pairs({.axis = axis, .distance = 3, .min_contrast = 20});
+                pairs({.axis = axis, .phase = &phase});
+                pairs({.axis = axis, .distance = 3, .phase = &phase});
+            }
+            if (best > start) update_error();
+        }
         return;
     }
 

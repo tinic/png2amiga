@@ -36,6 +36,16 @@ def check(cli):
                 or regions["digits"] > 120):
             raise AssertionError("Monochrome diffusion lost stroke detail")
 
+        # Before exchanging dots, Atkinson reversed 8.93% of checker
+        # steps and flattened 54.27%. Check both to catch lost strokes.
+        s2, errors, regions, contrast = render("lores", 1, "--dither", "atkinson")
+        checker = contrast["checker"]
+        if (s2 < -55.6 or errors["edge_mae"] > 125.5 or errors["loss"] > 33.5
+                or errors["edge_return"] > 47.8 or regions["digits"] > 107
+                or checker["reversed_fraction"] > 0.084
+                or checker["correct_fraction"] < 0.373):
+            raise AssertionError("Monochrome Atkinson lost checker or digit detail")
+
         # Four inks scored 6.99 before matching patch color, with
         # 2.75 block error and 11.93 return on the flat side of edges.
         s2, errors, regions, _ = render("lores", 2)
@@ -99,9 +109,14 @@ def check(cli):
 
         # A mixed pattern gained 1.82 S2 by suppressing overshoot here,
         # but flattened the actual steps (contrast loss 13.55 -> 48.93).
-        _, errors = crop_errors("ramps.png", 1)
+        s2, errors = crop_errors("ramps.png", 1)
         if errors["loss"] > 14 or errors["gradient_mae"] > 53:
             raise AssertionError("Monochrome ramp steps lost contrast")
+        # The old pattern scored -74.73 with 31.88 return. The best
+        # unguarded trial raised dark-pair error above 14.9.
+        if (s2 < -73 or errors["edge_return"] > 25 or errors["dark_mae"] > 14.7
+                or errors["block_mae"] > 10.04):
+            raise AssertionError("Monochrome ramp dot placement regressed")
 
         # Without the return guard the higher-scoring pattern raises
         # mean return from 73.09 to 77.18 across 63 adjacent pairs.

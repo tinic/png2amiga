@@ -3750,3 +3750,264 @@ counterpart. Only the Mach-O UUID and code signature differed.
   boundary changes separately. For non-Amiga output test the
   direction check on the two programmable CPC Plus inks and
   measure the first TO8 channel interval on low-key strokes.
+
+## 2026-12-14 · One-plane diffusion and dot placement
+
+Start from 8bbe2e37 (encoder ab668d91). The previous release
+passed its web manifest check and the wrapper verified origin/main.
+
+### Inspection and plan
+
+The previous one-plane search tied on all four full frames and
+four Atkinson crops. Comparing individual dots can reject a change
+that helps a neighboring dot. Test exchanges between adjacent black
+and white pixels inside an 8×8 tile. Keep tile brightness exact
+and check the direction of each incident source step of at least
+four byte luma levels. Compare exchanges suggested by an alternate
+diffusion pattern with a search over all neighboring pairs. Measure
+contrast loss, excess, returns and repeated runs as well as S2.
+
+### Initial experiments
+
+Use the twelve one-plane rows in stroke-direction-detail.csv. Check
+the stored crops against the opaque centers of the originals and the
+generated digit fixture. Recompute baseline detail metrics from the
+released previews. Use the baseline CLI with --score-vs to rescore
+native trial PNGs. Each trial retains the current result unless S2
+improves by more than 0.001 with no increase in strong-edge, all-step,
+dark, 8×8 tone or return error.
+
+- Compare squared residual after separable [1,2,1] filtering. Restrict
+  swaps to the two dots flipped by an alternate midpoint pass of the
+  requested kernel, trying both starting directions. Ramps gained
+  0.26 S2 with 90 changed pixels. The other eleven tied. Letting any
+  two adjacent dots exchange under this objective yielded twelve ties.
+- Also check the strong and overall absolute step errors around each
+  pair, counting the shared step twice. This gained 0.03 S2 on digits
+  and changed shooter below two-decimal precision. Digit edge MAE fell
+  0.435, loss fell 1.006 and excess rose 0.571. Without filtering,
+  simply requiring lower step error gave no wins. Try uniform filters
+  over wider areas, counting the shared step once and separating the
+  two axes.
+
+### Box filters and stroke selection
+
+- Test 2×2, 3×3, 4×4 and 6×6 sliding means. Compare horizontal,
+  vertical or both directions, with or without phase restrictions
+  and with local limits on strong, all or neither set of steps. The
+  4×4 trial with no phase restriction and both local limits gained
+  2.13 S2 on ramps. Skipping the local all-step check gained 2.60
+  but dark error rose about 0.21. Reject that frame. On chuck29 FS
+  the unrestricted 4×4 trial lost 0.26 S2 despite reducing strong
+  edge MAE by 0.59. Taking only horizontal swaps supported by the
+  reversed midpoint diffusion instead gained 0.04.
+- For 4×4 means, try distances one through seven inside each tile
+  and up to four sweeps. Two adjacent sweeps improved ramps by 2.40,
+  the third added nothing. At distance three the reversed horizontal
+  trial gained 0.07 on chuck29. Some distance-seven wins were
+  specific to the tile boundary. Next, test moving the white dot
+  toward a site at least four or twenty levels brighter, requiring
+  strictly lower strong-step error, or preserving it exactly. A
+  four-level minimum at distance one gained 0.09 on chuck29 FS
+  without restricting to a second pattern. Keep short moves.
+
+### Retained algorithm
+
+Start each alternative at the finished automatic black and white
+diffusion. Keep the user's existing kernel, clamp, strength and scan
+settings. Test two adjacent sweeps over both axes using 4×4 means.
+Also test 2×2 means with at least four levels of contrast. Separately
+for each axis try distances one and three using 4×4 means, requiring
+either a brighter destination (by four and twenty levels respectively)
+or both dots to be proposed by the alternate midpoint diffusion.
+The latter uses the reverse initial direction when serpentine is on.
+
+For each exchange, compare the sum of squared errors of overlapping
+box sums. A pixel's residual contributes to each box containing it.
+Summing these box residuals at a dot gives a separable triangular
+filter. Shared boxes cancel. For side s and distance d ≤ s each
+endpoint belongs to s × d unshared boxes. For white minus black W,
+the decrease in squared error divided by 2W is the difference in
+filtered residuals at the two dots minus W × s × d. Require a
+positive decrease. Skip incomplete filter neighborhoods. Disjoint
+8×8 tile totals including partial tiles are invariant.
+
+Check all incident axial steps, including those crossing tile
+boundaries. Forbid lowering the brighter or raising the darker
+endpoint of a source step of at least four luma levels. Require
+nonincreasing summed absolute step error over both the local strong
+edges and all local steps. Recheck the existing whole-frame limits
+against the released frame and compare S2 against the best so far.
+The search adds a source luma array and temporary index maps and
+leaves palette registers, serialization and mode dispatch alone.
+
+### Measured native detail
+
+[12 native comparisons](dot-exchange-detail.csv) against 8bbe2e37
+use 224×144 Lores, one plane and no scaling. FS includes the digit
+fixture, Asterix, chuck29, space3, ramps, grungy, fantasy and shooter.
+Atkinson uses the first four. Means include ties. The dark column
+requires 100 or more pairs with both source lumas below 32. Edge is
+absolute error in horizontal and vertical signed differences with a
+source step of at least 20. Return measures swing back toward the
+other side on an almost flat flank and can also include dither noise.
+All changes after S2 are errors in byte luma.
+
+| Kernel | S2 wins / cases | ΔS2 | Edge | Loss | Excess | Dark | Return | 4×4 seams | All steps |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FS | 6 / 8 | +0.319 | −0.069 | −0.121 | +0.052 | −0.017 | −1.369 | −0.535 | −0.481 |
+| Atkinson | 2 / 4 | +0.005 | −0.160 | −0.295 | +0.135 | 0 | −0.243 | −0.200 | −0.227 |
+| All | 8 / 12 | +0.214 | −0.100 | −0.179 | +0.080 | −0.011 | −0.994 | −0.424 | −0.396 |
+
+- Ten patterns changed and eight improved S2 to two decimals. No
+  losses. The mean gain without ramps is only 0.015. Strong-edge
+  MAE, loss and return each fell on nine crops with no increases.
+  Contrast excess rose on six. Atkinson space3 tied to two decimals
+  but edge error fell 94.02 → 93.73. Seam error rose 0.066 on FS
+  fantasy and adjacent error rose 0.005 on Atkinson Asterix.
+- Independently checked pixel values, signed steps and every 8×8
+  sum on all 24 previews. On 387,395 source steps of at least four
+  levels, correct directions rose 107,684 → 108,673 and reversals
+  fell 47,041 → 46,079. No correct direction or flat step worsened.
+  On 107,745 strong steps, correct directions rose 42,572 → 42,636.
+  Of 42,940 eligible near-black steps only 7 → 20 had the right
+  direction, all 13 gains on ramps. No dark reversal.
+- On ramps, S2 went from −74.73 to −72.33, return 31.88 → 23.46,
+  dark error 14.74 → 14.64 and all-step error 52.43 → 49.82.
+  The 288 strong steps still had 100.06 error. RGB MAE rose 0.004.
+  In the native preview the arrangement within the colored bands
+  changes visibly. The sharp band edges remain. Grungy was identical,
+  including its 1,594 vertical runs of four or more and 80 of eight
+  or more dots of the same color.
+- FS digit error fell 114.47 → 114.26 and vertical line error
+  123.35 → 122.77. On Atkinson the checker showed 36.80% → 37.69%
+  correct steps and 8.93% → 7.98% reversed. Signed checker contrast
+  rose 71.09 → 75.77 against 30.24 in the source. Strong-edge excess
+  across the fixture rose 0.412. Vertical line error rose 0.005.
+  The bottom band remains black in both kernels. The tile constraint
+  cannot recover lines where no white dots exist.
+- Kept the sources and native previews for local review in the
+  ignored build/encoding-quality/8bbe2e37-pairs directory using
+  base and candidate suffixes. The one-plane checks in
+  check_channels.py cover the Atkinson checker, digits, edge loss
+  and return, plus the ramp score, dark detail and block means.
+  The old executable fails the new Atkinson check.
+
+### Other paths and CGA feasibility
+
+- Inspected both one-plane callers. Only automatic Amiga Lores and
+  Hires, including interlace, with black at index 0 and white at 1,
+  reach the new pass. Existing gates still exclude transparency,
+  manual palettes, locks, reserves, Copper and zero strength or
+  clamp. Regular indexed depths 2–8, EHB and HAM6/8 use separate
+  branches. No change to the fixed Atari Hi pair (opposite order)
+  or programmable TO8 inks.
+- In copper.cpp the Sliced planner's DitherWindow already checks raw
+  and multiscale blurred errors, warming up four rows and looking
+  ahead eight. A candidate could improve both while flattening a
+  thin stroke. Accumulate signed step loss on the first affected row
+  and the transition from the warm rows. In strips.cpp diffuse_strips
+  keeps two patterns at identical MOVE timings. Only accept a dot
+  using the index allowed at its own coordinate. To preserve tone
+  with changing registers compare the actual sum of the two rendered
+  colors. Matching two register numbers across a MOVE is insufficient.
+  These are inspection findings.
+- For a separate feasibility test, decode CGA 640 raw files by
+  unpacking the two 8,192-byte banks MSB first, 80 bytes per row
+  and even rows first. All four outputs matched the native CGA API.
+  Compare with the *whole* Amiga one-plane search at Hires, using
+  the same stored 640×200 CPC inputs, no scale, Floyd–Steinberg,
+  strength 0.80 and clamp 0.08. Rescore each native image against its
+  input. This compares two ways to render a black and white screen.
+  CGA dispatch and exported bytes have not been changed.
+
+| Input | S2 CGA → Hires | Strong MAE | Loss | Return | 8×8 MAE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Digits | −67.74 → −65.06 | 106.36 → 106.28 | 26.96 → 29.43 | 31.39 → 35.87 | 38.57 → 28.78 |
+| Asterix | −64.12 → −63.94 | 88.57 → 88.55 | 29.44 → 29.62 | 12.17 → 12.22 | 37.09 → 33.17 |
+| chuck29 | −96.93 → −79.96 | 96.08 → 88.16 | 29.76 → 29.03 | 24.38 → 20.75 | 35.67 → 36.41 |
+| space3 | −81.09 → −73.41 | 80.92 → 75.25 | 30.54 → 32.69 | 15.89 → 13.27 | 29.74 → 30.57 |
+
+Every row has a trade-off. Reject simply transplanting the full
+winner. Test the individual candidates with detail checks against
+the initial CGA screen. Preserve the explicit CLI background option.
+For CGA 320, the current automatic selector scores four palettes by
+nearest OKLab distance before diffusion. Try comparing the four actual
+diffused results, keeping the original control byte on ties.
+
+### Full frames, cost and hardware replay
+
+[24 comparisons](dot-exchange.csv) use default geometry on four
+independent test-suite images. Reuse the four released FS Lores
+scores from stroke-direction.csv. For the other 20 settings use the
+saved release binary. The CLI reports decoded native S2 against its
+prepared source. Six wins and 18 ties at two decimals, mean +0.00875.
+Hires FS tied throughout. Lores 0422 gained 0.05 FS, 0.08 Atkinson,
+0.01 Sierra Lite and 0.05 Stucki. On 0543, Sierra Lite and Jarvis
+each gained 0.01. These are small gains. The detailed edge results
+above apply to the native crops only.
+
+Alternate release and candidate CLI runs over all twelve crop pairs,
+measuring child CPU time including startup and ILBM writing under
+load. Mean cost rose 0.605 → 0.684 seconds (+13.1%). FS rose
+0.615 → 0.686 and Atkinson 0.586 → 0.681. Independently decoded
+the bitplanes and CMAP of all 24 ILBMs with check_amiga_export_replay.
+Every pixel matched the corresponding native preview. All twelve
+candidate previews also matched the API.
+
+On a 96×59 digit crop, independent replay of one-plane Hires and
+interlaced Lores and Hires matched the API at Atkinson strength
+0.67 and clamp 0.055 on AGA. Checked byte-identical OCS ILBMs
+against the release at one plane with none, Bayer 4×4, opt-checker,
+Gilbert, zero clamp, zero strength, slot 1 reserved, index 0 locked,
+a supplied palette and Sliced with one change. Lores two through
+five planes, HAM6, HAM8 and EHB also matched on this input.
+
+### Verification and release scope
+
+- All 14 analytical tests passed. The new indexed-channel-detail
+  regression and 22 other focused CTests passed. They cover one-plane
+  score floors including Best, plain and Sliced ILBM replay including
+  HAM6/8, and Strips replay on Lores depths 1–4, EHB, DPF and HAM6.
+- Reused all Makena results. No one-plane entry is in the shootout.
+  Checked the cached source SHA-1 and 320×213 Lanczos pixels, all 35
+  rows in descending S2 order, 13 exact CSV matches, 22 unchanged
+  external results and both comparisons in the root README.
+- The release manifest passed before source edits. Recomputed the
+  asset digests of the two local snapshots including both WASM
+  variants and matched the manifests in 8bbe2e37 and d6d75f7b.
+  The sandbox refused loopback connections and approval to read the
+  live manifests was unavailable. The previous SIMD asset was
+  3,664,373 bytes against 3.60 MiB. The wrapper rebuilds and verifies
+  both variants and the production site after handoff, then pushes
+  and refreshes the previews. Check the updated comparison URLs on
+  ports 4173 and 4174 then.
+- Ninja reported incomplete dependency data. Linked the CLI and API
+  from the Release compile and link commands for verification, then
+  completed the 156-step CMake rebuild. Both rebuilt indexed_refine
+  objects and all 12 file-backed Mach-O sections of each executable
+  matched their tested counterparts byte for byte. The final crop and
+  full-frame CSVs also matched the retained development trial.
+- All 135 survey.py comparisons passed using the 224×144 Asterix
+  source. This is native CLI/API preview smoke coverage across the
+  inventory including HAM6/8, Sliced, Strips, AGA and the non-Amiga
+  families. Quality measurements and independent export checks are
+  listed separately above.
+
+### Next experiments
+
+- Prioritize the missing side of dark strokes in regular four- and
+  eight-color palettes. Try a new dark ink from the median of flat
+  source steps as proposed above. Rank the donor by the error of a
+  two-ink substitute over overlapping 4×4 boxes. Require improved
+  signed contrast without the checker overshoot seen here. At one
+  plane try exchanging pairs of dots *between* adjacent tiles with
+  opposite brightness errors, keeping their combined count. Compare
+  Hires and the two unchanged Lores full frames, 0069 and 0331.
+- For 32-color ramps and AGA 64–256 test targeted changes on one
+  side of a step, limiting excess in addition to loss. In Sliced
+  Lores Asterix and Strips EHB space3 compare step errors across
+  register changes as described above, then replay. For the next
+  non-Amiga pass compare CGA 320 diffused palette choices and
+  guarded 640 patterns using the four saved screens first. Check
+  background overrides, packed bank offsets and API control bytes.
