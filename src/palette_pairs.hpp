@@ -104,6 +104,12 @@ palette::CgaPalette refine_cga(const Image& source,
                                palette::CgaPalette initial,
                                std::uint8_t background);
 
+// Only changes indices, using alternate scans on the same hardware colors.
+void refine_strokes(const Image& source,
+                    const std::vector<Color3f>& colors,
+                    dither::DitherResult& output,
+                    const dither::Settings& settings);
+
 void refine_tandy(const Image& source,
                   const std::vector<Color3f>& colors,
                   dither::DitherResult& output,

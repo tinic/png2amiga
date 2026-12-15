@@ -120,6 +120,7 @@ Result<EncodeResult> encode(const Image& image, amiga::Mode mode,
                 out.vram[base + 2*i+1] = static_cast<std::uint8_t>(channel(c.g));
             }
         }
+        if (screen == 8) palette_pairs::refine_strokes(image, out.palette, d, settings);
         out.rendered = Image(image.width(), image.height());
         std::size_t bpp = screen == 8 ? 8 : screen == 6 ? 2 : 4;
         std::size_t ppb = 8 / bpp;

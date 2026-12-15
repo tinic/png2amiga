@@ -1,4 +1,5 @@
 #include "palette_pairs.hpp"
+#include "cell_scan.hpp"
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -1214,6 +1215,177 @@ palette::CgaPalette refine_cga(const Image& source,
     return chosen;
 }
 
+// Signed luma residuals in units of 1/10000 of one sRGB byte. A
+// difference of residuals is the error in a signed edge. Update them
+// immediately so adjacent replacements cannot both spend the same gain.
+class StrokeErrors {
+    std::size_t w, h, stride;
+    std::vector<int> target, error, blocks;
+
+public:
+    StrokeErrors(std::size_t width, std::size_t height, std::span<const Color3f> srgb)
+        : w(width),
+          h(height),
+          stride((w + 7) / 8),
+          target(w * h),
+          error(w * h),
+          blocks(stride * ((h + 7) / 8)) {
+        for (std::size_t i = 0; i < target.size(); ++i)
+            target[i] = byte_luma(srgb[i]);
+    }
+
+    void record(std::size_t x, std::size_t y, int level) {
+        const auto i = y * w + x;
+        const int next = level - target[i];
+        blocks[y / 8 * stride + x / 8] += next - error[i];
+        error[i] = next;
+    }
+
+    bool improves(std::size_t x, std::size_t y, int level, std::size_t side) const {
+        const auto i = y * w + x;
+        const int after = level - target[i], delta = after - error[i];
+        const int block = blocks[y / 8 * stride + x / 8];
+        if (std::abs(after) > std::abs(error[i]) || std::abs(block + delta) > std::abs(block))
+            return false;
+        if (side < 8) {
+            int sum = 0;
+            const auto x0 = x - x % side, y0 = y - y % side;
+            for (auto yy = y0; yy < std::min(y0 + side, h); ++yy)
+                for (auto xx = x0; xx < std::min(x0 + side, w); ++xx)
+                    sum += error[yy * w + xx];
+            if (std::abs(sum + delta) > std::abs(sum)) return false;
+        }
+        int gain = 0;
+        auto protects = [&](std::size_t j) {
+            const int step = target[i] - target[j];
+            const int a = error[i] - error[j], b = after - error[j];
+            // Don't flatten a correct stroke or worsen an inverted one.
+            if (std::abs(step) >= 4 * 10000) {
+                const auto sign = step > 0 ? 1 : -1;
+                if (sign * (step + b) < std::min(sign * (step + a), 1)) return false;
+            }
+            if ((std::abs(step) >= 20 * 10000 || std::max(target[i], target[j]) < 32 * 10000) &&
+                std::abs(b) > std::abs(a))
+                return false;
+            gain += std::abs(a) - std::abs(b);
+            return true;
+        };
+        return (!x || protects(i - 1)) && (x + 1 == w || protects(i + 1)) &&
+               (!y || protects(i - w)) && (y + 1 == h || protects(i + w)) && gain > 0;
+    }
+};
+
+static float rgb_distance(Color3f d) {
+    return std::abs(d.r) + std::abs(d.g) + std::abs(d.b);
+}
+
+// An alternate diffusion can recover a missed line but also brighten the
+// pixels beside it. Take only changes that reduce local step error without
+// flattening a correctly drawn stroke or worsening local tone.
+static void recover_strokes(const Image& source,
+                            const std::vector<Color3f>& colors,
+                            dither::DitherResult& output,
+                            const dither::Settings& settings,
+                            const dither::PrecomputedImage& image,
+                            const ssimulacra2::PrecomputedSource& ref) {
+    const auto w = image.width, h = image.height;
+    std::array<int, 256> levels;
+    std::array<Color3f, 256> rgb;
+    for (std::size_t k = 0; k < colors.size(); ++k) {
+        rgb[k] = linear_to_srgb(colors[k]);
+        levels[k] = byte_luma(rgb[k]);
+    }
+    auto trial = output;
+    bool changed = false;
+    auto& idx = trial.indices;
+    StrokeErrors strokes(w, h, image.image_s);
+    for (std::size_t y = 0; y < h; ++y)
+        for (std::size_t x = 0; x < w; ++x)
+            strokes.record(x, y, levels[idx[y * w + x]]);
+    const std::size_t side = colors.size() == 4 ? 4 : 2;
+    for (bool reverse : {false, true}) {
+        const auto other = diffuse(image,
+                                   colors,
+                                   settings,
+                                   0,
+                                   1,
+                                   reverse,
+                                   1,
+                                   false,
+                                   {3, 1.4f, reverse ? 64.f : 0.f, 0.5f, true});
+        for (std::size_t y = 0; y < h; ++y) {
+            for (std::size_t x = 0; x < w; ++x) {
+                const auto i = y * w + x;
+                const auto ink = other.indices[i];
+                if (ink == idx[i] || !strokes.improves(x, y, levels[ink], side)) continue;
+                const auto pixel = image.image_s[i];
+                if (rgb_distance(rgb[ink] - pixel) > rgb_distance(rgb[idx[i]] - pixel)) continue;
+                if (std::max({pixel.r, pixel.g, pixel.b}) - std::min({pixel.r, pixel.g, pixel.b}) <
+                    5.f / 255) {
+                    const auto shift = rgb[ink] - rgb[idx[i]];
+                    if (std::abs(shift.r - shift.g) > 1e-5f || std::abs(shift.b - shift.g) > 1e-5f)
+                        continue;
+                }
+                if (colors.size() >= 8) {
+                    // SSIMULACRA2 downsamples in linear light. Check
+                    // the color of the dot and its local mixture.
+                    const auto change = colors[ink] - colors[idx[i]];
+                    auto gain_in_tone = [&](Color3f e) {
+                        auto energy = [](Color3f d) {
+                            const auto l = luma_of(d);
+                            return 4 * l * l + d.r * d.r + d.g * d.g + d.b * d.b;
+                        };
+                        return energy(e) - energy(e + change);
+                    };
+                    const auto error = [&](std::size_t j) {
+                        return colors[idx[j]] - source.pixels()[j];
+                    };
+                    auto box = [&](std::size_t size) {
+                        Color3f e{};
+                        const auto x0 = x - x % size, y0 = y - y % size;
+                        for (auto yy = y0; yy < std::min(y0 + size, h); ++yy)
+                            for (auto xx = x0; xx < std::min(x0 + size, w); ++xx)
+                                e += error(yy * w + xx);
+                        return gain_in_tone(e);
+                    };
+                    if (gain_in_tone(error(i)) < 0 || box(2) < 0 || box(4) < 0) continue;
+                }
+                idx[i] = ink;
+                strokes.record(x, y, levels[ink]);
+                changed = true;
+            }
+        }
+    }
+    if (!changed) return;
+    const auto limit = detail_error(image, colors, output);
+    const auto error = detail_error(image, colors, trial);
+    if (!error.preserves_contrast(limit) ||
+        edge_returns(image, colors, trial) > edge_returns(image, colors, output) ||
+        neutral_cast(image, colors, trial) > neutral_cast(image, colors, output) ||
+        !(score_indexed(ref, colors, idx) > score_indexed(ref, colors, output.indices) + 0.001f))
+        return;
+    trial.total_error = 0;
+    for (std::size_t i = 0; i < idx.size(); ++i)
+        trial.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
+                                                                 colors[idx[i]]);
+    output = std::move(trial);
+}
+
+void refine_strokes(const Image& source,
+                    const std::vector<Color3f>& colors,
+                    dither::DitherResult& output,
+                    const dither::Settings& settings) {
+    if (!regular_diffusion(settings) || colors.size() < 2 || colors.size() > 256 ||
+        source.width() < 8 || source.height() < 8 ||
+        output.indices.size() != source.pixels().size())
+        return;
+    dither::PrecomputedImage image;
+    image.build(source);
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), source.width(), source.height());
+    recover_strokes(source, colors, output, settings, image, ref);
+}
+
 // Keep the hardware palette and only mix patterns made with the requested
 // kernel. On RGBI, one extra dot can turn a faint stroke into a bright speck.
 void refine_tandy(const Image& source,
@@ -1266,6 +1438,7 @@ void refine_tandy(const Image& source,
             output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
                                                                       colors[output.indices[i]]);
     }
+    recover_strokes(source, colors, output, settings, image, ref);
 }
 
 void refine_two_inks(const Image& source,
@@ -1644,6 +1817,7 @@ void refine_regular(const Image& source,
         refine_patches(Patches::nested);
         refine_dots(DotGuard::none);
         refine_detail();
+        recover_strokes(source, colors, output, settings, precomputed, ref);
         return;
     }
 
@@ -1854,6 +2028,7 @@ void refine_regular(const Image& source,
         refine_patches(Patches::color);
         refine_patches(Patches::nested);
         refine_patches(Patches::directional);
+        recover_strokes(source, colors, output, settings, precomputed, ref);
         return;
     }
 
@@ -1922,6 +2097,7 @@ void refine_regular(const Image& source,
                 }
             }
         }
+        recover_strokes(source, colors, output, settings, precomputed, ref);
         return;
     }
 
@@ -1993,5 +2169,70 @@ void refine_regular(const Image& source,
         if (search == RegularSearch::indexed || to8) refine_dots(DotGuard::strokes);
         refine_detail();
     }
+    recover_strokes(source, colors, output, settings, precomputed, ref);
 }
 }  // namespace png2amiga::palette_pairs
+
+namespace png2amiga::cell_scan {
+
+void refine(const Image& source,
+            const dither::Settings& settings,
+            std::vector<std::uint8_t>& indices,
+            const dither::PixelPicker& pick,
+            const Decode& decode) {
+    if (!palette_pairs::regular_diffusion(settings)) return;
+    const auto w = source.width(), h = source.height();
+    Image frame(w, h);
+    const auto src = dither::diffuse_source(source);
+    const dither::DiffuseRows rows(source, settings, &src);
+    palette_pairs::StrokeErrors strokes(w, h, src.srgb);
+    for (std::size_t y = 0; y < h; ++y) {
+        for (std::size_t x = 0; x < w; ++x) {
+            const auto i = y * w + x;
+            frame[x, y] = decode(x, y, indices[i]);
+            strokes.record(
+                x, y, palette_pairs::byte_luma(color_space::linear_to_srgb(frame[x, y])));
+        }
+    }
+    // Only damp the feedback used to choose an ink. Propagate the
+    // original residual with the requested kernel, strength and clamp.
+    auto original = indices;
+    auto kept = indices;
+    Image trial = frame;
+    dither::PixelPicker choose = [&](const color_space::OKLab& t, std::size_t x, std::size_t y) {
+        const auto light = src.lab[y * w + x].L;
+        return pick({light + 0.6f * (t.L - light), t.a, t.b}, x, y);
+    };
+    for (bool reverse : {false, true}) {
+        if (reverse && !settings.serpentine) break;
+        auto state = rows.start();
+        for (std::size_t y = 0; y < h; ++y)
+            rows.row(state, y, choose, reverse);
+        for (std::size_t y = 0; y < h; ++y) {
+            for (std::size_t x = 0; x < w; ++x) {
+                const auto i = y * w + x;
+                if (indices[i] == kept[i]) continue;
+                const auto color = decode(x, y, indices[i]);
+                const auto rgb = color_space::linear_to_srgb(color);
+                const int level = palette_pairs::byte_luma(rgb);
+                if (!strokes.improves(x, y, level, 8)) continue;
+                const auto old = color_space::linear_to_srgb(trial[x, y]);
+                if (palette_pairs::rgb_distance(rgb - src.srgb[i]) >
+                    palette_pairs::rgb_distance(old - src.srgb[i]))
+                    continue;
+                kept[i] = indices[i];
+                trial[x, y] = color;
+                strokes.record(x, y, level);
+            }
+        }
+    }
+    indices = std::move(original);
+    if (kept == indices) return;
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), w, h);
+    if (ssimulacra2::compute(ref, trial.pixels()) >
+        ssimulacra2::compute(ref, frame.pixels()) + 0.001f)
+        indices = std::move(kept);
+}
+
+}  // namespace png2amiga::cell_scan

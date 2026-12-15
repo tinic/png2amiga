@@ -2842,6 +2842,61 @@ void fit_held_channels(const Image& image,
     }
 }
 
+// Both streams use the same palette at every position. A SET ignores
+// the incoming color, and a MODIFY can change streams when both hold
+// exactly the same color. Track the cheapest legal path ending in each
+// stream. This reuses the two searches, even across visible Copper MOVEs.
+void mix_ham(const Image& source,
+             const ssimulacra2::PrecomputedSource& reference,
+             const bitplane::BitplaneData& initial,
+             const Image& original,
+             float floor,
+             std::vector<std::uint8_t>& ops,
+             Image& trial,
+             float& score,
+             float& error) {
+    const auto first = bitplane::decode(initial);
+    if (!first || first->size() != ops.size() || *first == ops) return;
+    const auto w = source.width(), h = source.height();
+    const auto palette_size = std::size_t{1} << (initial.depth - 2);
+    Image mixed(w, h);
+    std::vector<std::uint8_t> values(ops.size());
+    std::vector<std::array<bool, 2>> parent(w);
+    double total = 0;
+    for (std::size_t y = 0; y < h; ++y) {
+        std::array<float, 2> cost{};
+        for (std::size_t x = 0; x < w; ++x) {
+            const auto i = y * w + x;
+            const auto previous = cost;
+            const auto target = color_space::linear_to_oklab(source[x, y]);
+            const bool same = x == 0 || original[x - 1, y] == trial[x - 1, y];
+            for (std::size_t k = 0; k < 2; ++k) {
+                const bool reset = (k ? ops[i] : (*first)[i]) < palette_size;
+                const bool from_trial = (same || reset) ? previous[1] < previous[0] : k == 1;
+                parent[x][k] = from_trial;
+                const auto pixel = k ? trial[x, y] : original[x, y];
+                cost[k] = previous[from_trial] +
+                          score_oklab2(target, color_space::linear_to_oklab(pixel));
+            }
+        }
+        bool second = cost[1] < cost[0];
+        total += static_cast<double>(cost[second]);
+        for (std::size_t x = w; x-- > 0;) {
+            const auto i = y * w + x;
+            values[i] = second ? ops[i] : (*first)[i];
+            mixed[x, y] = second ? trial[x, y] : original[x, y];
+            second = parent[x][second];
+        }
+    }
+    if (values == *first || values == ops) return;
+    const float next = ssimulacra2::compute(reference, mixed.pixels());
+    if (!(next > std::max(score, floor) + 0.001f)) return;
+    trial = std::move(mixed);
+    ops = std::move(values);
+    score = next;
+    error = static_cast<float>(total);
+}
+
 }  // namespace
 
 void refine_plain_ham6(const Image& image,
@@ -2870,6 +2925,26 @@ void refine_plain_ham6(const Image& image,
             candidate->planes, candidate->base_palette, true, false, amiga::Chipset::ocs, nullptr);
         if (!rendered) return;
         float next = ssimulacra2::compute(reference, rendered->pixels());
+        if (candidate->base_palette == result.base_palette) {
+            auto ops = bitplane::decode(candidate->planes);
+            if (ops) {
+                const float before = next;
+                mix_ham(image,
+                        reference,
+                        result.planes,
+                        preview,
+                        score,
+                        *ops,
+                        *rendered,
+                        next,
+                        candidate->total_error);
+                if (next > before) {
+                    auto planes = bitplane::encode(*ops, image.width(), image.height(), 6);
+                    if (!planes) return;
+                    candidate->planes = *std::move(planes);
+                }
+            }
+        }
         if (next > score) {
             score = next;
             candidate->base_palette_quantizer = result.base_palette_quantizer;
@@ -2991,17 +3066,27 @@ void refine_fixed_ham(const Image& image,
     });
     ssimulacra2::PrecomputedSource reference;
     reference.prepare(image.pixels(), w, h);
-    if (!(ssimulacra2::compute(reference, preview.pixels()) >
-          ssimulacra2::compute(reference, result.rendered.pixels())))
-        return;
+    const float current = ssimulacra2::compute(reference, result.rendered.pixels());
+    float score = ssimulacra2::compute(reference, preview.pixels());
+    double total = 0;
+    for (float value : errors)
+        total += static_cast<double>(value);
+    float trial_error = static_cast<float>(total);
+    mix_ham(image,
+            reference,
+            result.planes,
+            result.rendered,
+            current,
+            ops,
+            preview,
+            score,
+            trial_error);
+    if (!(score > current)) return;
     auto planes = bitplane::encode(ops, w, h, result.planes.depth);
     if (!planes) return;
     result.planes = *std::move(planes);
     result.rendered = std::move(preview);
-    double total = 0;
-    for (float value : errors)
-        total += static_cast<double>(value);
-    error = static_cast<float>(total);
+    error = trial_error;
 }
 
 // ===========================================================================

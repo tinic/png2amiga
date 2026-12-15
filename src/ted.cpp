@@ -1,4 +1,5 @@
 #include "ted.hpp"
+#include "cell_scan.hpp"
 #include "cell_graph_refine.hpp"
 
 #include "palette.hpp"
@@ -174,6 +175,10 @@ Result<EncodeResult> encode_hires(const Image& image, const dither::Settings& se
         return {chosen, thr};
     };
     (void)dither::diffuse_raw_buffer(image, settings, pick);
+    cell_scan::refine(
+        image, settings, indices, pick, [&](std::size_t x, std::size_t y, std::uint8_t q) {
+            return cols_pal[cell_pair[y / kR * cols + x / kC][q]].lin;
+        });
 
     for (std::size_t cy = 0; cy < rows; ++cy) {
         for (std::size_t cx = 0; cx < cols; ++cx) {
@@ -327,6 +332,10 @@ Result<EncodeResult> encode_multicolor(const Image& image, const dither::Setting
         default: return cols_pal[g1];
         }
     };
+    cell_scan::refine(
+        image, settings, codes, pick, [&](std::size_t x, std::size_t y, std::uint8_t q) {
+            return code_color(y / kR * cols + x / kC, q).lin;
+        });
 
     for (std::size_t cy = 0; cy < rows; ++cy) {
         for (std::size_t cx = 0; cx < cols; ++cx) {

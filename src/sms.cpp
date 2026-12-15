@@ -3,6 +3,7 @@
 #include "console_color.hpp"
 #include "genesis.hpp"
 #include "palette.hpp"
+#include "palette_pairs.hpp"
 #include "pipeline.hpp"
 #include "quantize.hpp"
 #include "tile_merge.hpp"
@@ -471,6 +472,60 @@ Result<EncodeResult> encode(const Image& image,
         }
     res.palette_rgb = decode_palette(mode, res.palette);
     res.rendered = decode(mode, res.tiles, res.tilemap, res.palette, cols, rows);
+    // Clustering assigns a palette before dithering and any tile merges.
+    // Compare the actual 8x8 results using the other CRAM line. Rewrite
+    // only unshared slots so every candidate fits the original VRAM budget.
+    if (palette_pairs::regular_diffusion(settings)) {
+        std::vector<std::size_t> uses(patterns.size());
+        for (const auto& cell : map)
+            ++uses[cell.tile_index];
+        std::vector<std::uint8_t> alternate;
+        dither::diffuse_cells_mirrored(
+            image,
+            settings,
+            kTS,
+            kTS,
+            0,
+            [&](std::size_t c) -> std::span<const OKLab> {
+                return pal_lab[1 - map[c].palette_line];
+            },
+            alternate);
+        Image other(W, H);
+        for (std::size_t y = 0; y < H; ++y) {
+            for (std::size_t x = 0; x < W; ++x) {
+                const auto line = 1u - map[y / kTS * cols + x / kTS].palette_line;
+                other[x, y] = res.palette_rgb[line * kColorsPerPalette + alternate[y * W + x]];
+            }
+        }
+        auto tiles = res.tiles;
+        auto words = res.tilemap;
+        for (std::size_t c = 0; c < ncells; ++c) {
+            const auto tile = map[c].tile_index;
+            if (uses[tile] != 1) continue;
+            const auto x = c % cols * kTS, y = c / cols * kTS;
+            const auto a = genesis::tile_error(image, res.rendered, x, y);
+            const auto b = genesis::tile_error(image, other, x, y);
+            if (b.detail + 12 * b.tone >= a.detail + 12 * a.tone) continue;
+            Pattern pattern;
+            for (std::size_t q = 0; q < 64; ++q)
+                pattern[q] = alternate[(y + q / kTS) * W + x + q % kTS];
+            const auto bytes = pack_tile(pattern);
+            std::copy(bytes.begin(), bytes.end(), tiles.data() + tile * kTileBytes);
+            // New bytes are already in display order. Clear the old flips.
+            words[c] = static_cast<std::uint16_t>(tile | (map[c].palette_line ? 0 : 0x800));
+        }
+        if (words != res.tilemap) {
+            auto frame = decode(mode, tiles, words, res.palette, cols, rows);
+            ssimulacra2::PrecomputedSource ref;
+            ref.prepare(image.pixels(), W, H);
+            if (ssimulacra2::compute(ref, frame.pixels()) >
+                ssimulacra2::compute(ref, res.rendered.pixels()) + 0.001f) {
+                res.rendered = std::move(frame);
+                res.tiles = std::move(tiles);
+                res.tilemap = std::move(words);
+            }
+        }
+    }
     float err = 0.0f;
     for (std::size_t i = 0; i < W * H; ++i)
         err += color_space::perceptual_distance_sq(image.pixels()[i], res.rendered.pixels()[i]);

@@ -46,6 +46,7 @@ struct FormeCouleurParams {
     float coherence_bonus = 0.01f;     // decided-neighbor same-pair discount
     float feedback_scale = 0.5f;       // ED-feedback steering of the pair pick
                                        //   (0 = static pre-pass behavior)
+    bool final_scan = false;           // TO8 only, after palette fitting
 };
 
 struct EncodeResult {

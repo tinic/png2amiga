@@ -80,6 +80,17 @@ GenesisResult cluster_tiles_into_palettes_sh(const Image& image, float palette_d
 // the float approximation is within 1 DAC step).
 std::vector<Color3f> shadow_palette_line(std::span<const Color3f> base);
 
+// A difference of luma residuals is the error in a signed source step.
+// Keep a color term and a 2x2 mean term so a flat but wrong tile can't
+// win just by removing the dither pattern.
+struct TileCost {
+    float detail;
+    float tone;
+    float luma;
+};
+
+TileCost tile_error(const Image& source, const Image& output, std::size_t x0, std::size_t y0);
+
 // Render the clustered image and refine its tile assignments against
 // the unsnapped source before packing the tilemap.
 void render_tiles(const Image& image, const dither::Settings& dith, GenesisResult& res,

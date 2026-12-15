@@ -6857,3 +6857,94 @@ the 32- and 256-color narrative.
 - Recheck both live comparison URLs after the wrapper
   refreshes the snapshots. Continue to reuse unaffected
   shootout results.
+
+## 2026-12-15 · Preserving strokes across scans
+
+Compared with 06192725 in native Apple Clang Release builds on ARM64.
+[Paired scores](stroke-scan.csv) use SSIMULACRA2 against the same prepared
+source. A higher score is better. The CLI prints two decimal places, so
+a tie can include a small change to the encoded bytes.
+
+- For a fixed indexed palette, test dots from two additional scans with
+  the selected diffusion kernel. Compare signed steps against all four
+  neighbors and check local brightness. On larger palettes also check
+  color in linear light at the pixel, 2×2 and 4×4 scales. Verify the
+  complete frame for contrast, halos, neutral casts and score.
+- For C64, TED, ZX Spectrum, Atari Spectrum, MSX1 and Thomson, freeze the
+  hardware colors before changing any dot. Use the local register values
+  when scoring the trial. On TO8, changing intermediate palette trials
+  cost 0.18 points on asterix.png. Rescanning only the winning palette
+  recovered the original score.
+- For SMS and Game Gear, try the other palette line on tiles referenced
+  once. Compare the decoded result after writing the actual tile bytes
+  and flip bits. Shared tiles and the slot count stay fixed.
+- HAM can join two searches that used the same palette schedule. Switch
+  at the start of a row, on a palette SET, or following identical held
+  colors. Backtrack the lowest OKLab error path through each row. Compare
+  the resulting frame against both inputs before replacing the planes.
+  This adds a linear pass and a score check without another beam search.
+
+### Reproducing the comparisons
+
+Run both CLIs on the same input and flags listed in the CSV. The first
+135 rows cover the modes and variants in `survey.py` on examples/fantasy.png.
+The next 14 use the native chart from `detail_fixture.fixture()` and a
+Best crop. Then 18 modes run on each of maui.jpg, asterix.png, jungle.webp
+and ramps.png. The last three rows use the chart repeated and cropped to
+the Tandy screen size, replayed from raw banks with `check_tandy.replay`
+and measured with `--score-vs`. Blank scores mark the five CGA and Tandy
+preview paths that omit the CLI score.
+
+```sh
+python3 -B experiments/encoding-quality/survey.py --image examples/ramps.png
+ctest --test-dir build --output-on-failure -R 'cell-stroke-detail|ham6-diffusion-quality|ham6-strips-replay|tandy-indexed-detail|roundtrip-(sms|gg|cpc)'
+```
+
+Of 219 scored comparisons, 100 improved and 119 tied at CLI precision.
+Mean change was +0.24 S2. On fantasy.png, CPC Mode 2 gained 4.12, TO8
+320×16 gained 2.86, MSX1 gained 1.35 and C64 hires gained 1.23. HAM6
+rose from 74.59 to 75.13 and the 16-line HAM6 strips sample rose from
+83.77 to 84.37. On the chart, native ZX gradient error fell from 40.15
+to 38.61 and MSX1 from 46.25 to 43.93. These are sample results.
+The converter can still trade improvements in one area for losses
+elsewhere in a frame.
+
+The CLI and API matched for all 135 survey cases on ramps.png. The
+default, three-change and 213-line HAM6 strips replays passed, as did
+the sliced HAM6 and HAM8 checks against decoded planes. Reusing color
+conversions kept all 60 tested cell previews byte-identical. On 14 modes,
+all 42 checks of no dithering, Bayer 4×4 and zero strength matched the
+baseline.
+
+Apple Clang passed the selected native checks after rerunning the EGA
+exclusions with their input files and seeding optional TO7 cell refinement
+with the improved scan. GCC 16.2 passed the new stroke and HAM tests and
+the Best channel score. Both the baseline and this change failed
+`indexed-channel-detail` on Atkinson and `indexed-refill-detail` on AGA.
+The baseline GCC build only needed an explicit byte conversion in Genesis
+for its warning-as-error build. The existing score limits are unchanged.
+
+Both SIMD and scalar WebAssembly builds passed `check-wasm.mjs`. Chromium
+passed the two preview smoke tests. The local comparison page uses the
+original CLI PNGs, including their nearest-neighbor display scaling.
+
+### Cost on fantasy.png
+
+Median wall time in milliseconds, three CLI runs per build, alternating
+which ran first. Includes process startup, scaling and PNG output. Small
+differences can reflect timing noise. This compares the quality pass
+against 06192725, independently of the HAM strips speed branch.
+
+| Mode | Before (ms) | After (ms) | S2 gain |
+| --- | ---: | ---: | ---: |
+| HAM6 | 282 | 294 | 0.54 |
+| HAM6 sliced, 64 lines | 78 | 78 | 0.07 |
+| HAM6 strips, 320×16, one change | 736 | 764 | 0.60 |
+| HAM8 | 572 | 507 | 0.00 |
+| Lores | 864 | 891 | 0.00 |
+| C64 hires | 73 | 91 | 1.23 |
+| MSX1 Screen 2 | 69 | 85 | 1.35 |
+| ZX Spectrum | 63 | 76 | 0.35 |
+| Game Gear Mode 4 | 120 | 154 | 0.00 |
+| CPC Mode 2 | 220 | 223 | 4.12 |
+| MSX2 Screen 8 | 82 | 119 | 0.44 |

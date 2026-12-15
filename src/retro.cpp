@@ -1,4 +1,5 @@
 #include "retro.hpp"
+#include "cell_scan.hpp"
 #include "atari/spectrum_runtime.hpp"
 #include "palette.hpp"
 #include "palette_locks.hpp"
@@ -100,6 +101,7 @@ EncodeResult zx(const Image& image, const dither::Settings& settings) {
                     }
                 }
     });
+    std::vector<std::uint8_t> indices(W * H);
     auto pick = [&](const OKLab& t, std::size_t x, std::size_t y) -> dither::PickResult {
         auto p = pairs[y / 8 * 32 + x / 8];
         std::array<OKLab, 2> cp{lab[p[0]], lab[p[1]]};
@@ -107,12 +109,22 @@ EncodeResult zx(const Image& image, const dither::Settings& settings) {
         OKLab chosen{};
         float thr = dither::pick_palette_index_with_ostro(
             settings.method, t, cp, x, y, settings.strength, 0, q, chosen);
-        auto addr = ((y & 0xc0) << 5) | ((y & 7) << 8) | ((y & 0x38) << 2) | (x >> 3);
-        if (q) out.bytes[addr] |= static_cast<std::uint8_t>(0x80 >> (x & 7));
-        out.rendered[x, y] = out.palette[p[q]];
+        indices[y * W + x] = static_cast<std::uint8_t>(q);
         return {chosen, thr};
     };
     (void)dither::diffuse_raw_buffer(image, settings, pick);
+    auto decode = [&](std::size_t x, std::size_t y, std::uint8_t q) {
+        return out.palette[pairs[y / 8 * 32 + x / 8][q]];
+    };
+    cell_scan::refine(image, settings, indices, pick, decode);
+    for (std::size_t y = 0; y < H; ++y) {
+        for (std::size_t x = 0; x < W; ++x) {
+            const auto q = indices[y * W + x];
+            auto addr = ((y & 0xc0) << 5) | ((y & 7) << 8) | ((y & 0x38) << 2) | (x >> 3);
+            if (q) out.bytes[addr] |= static_cast<std::uint8_t>(0x80 >> (x & 7));
+            out.rendered[x, y] = decode(x, y, q);
+        }
+    }
     for (std::size_t c = 0; c < 768; ++c) {
         auto p = pairs[c];
         out.bytes[6144 + c] = static_cast<std::uint8_t>(((p[0] & 8) << 3) | ((p[0] & 7) << 3) |
@@ -217,6 +229,7 @@ EncodeResult spectrum(const Image& image, bool ste, const dither::Settings& sett
             put16(out.bytes, 32000 + (y * 48 + k) * 2, hardware_word(colors[y][k], ste));
         }
     });
+    std::vector<std::uint8_t> indices(W * H);
     auto pick = [&](const OKLab& t, std::size_t x, std::size_t y) -> dither::PickResult {
         std::array<OKLab, 16> cp{};
         for (std::size_t c = 0; c < 16; ++c)
@@ -225,15 +238,25 @@ EncodeResult spectrum(const Image& image, bool ste, const dither::Settings& sett
         OKLab chosen{};
         float thr = dither::pick_palette_index_with_ostro(
             settings.method, t, cp, x, y, settings.strength, 0, q, chosen);
-        out.rendered[x, y] = colors[y][spectrum_slot(x, q)];
-        // Blank physical row 0; four interleaved big-endian plane words.
-        auto base = (y + 1) * 160 + (x / 16) * 8 + (x % 16) / 8;
-        for (std::size_t p = 0; p < 4; ++p)
-            if (q & (std::size_t{1} << p))
-                out.bytes[base + p * 2] |= static_cast<std::uint8_t>(0x80 >> (x % 8));
+        indices[y * W + x] = static_cast<std::uint8_t>(q);
         return {chosen, thr};
     };
     (void)dither::diffuse_raw_buffer(image, settings, pick);
+    auto decode = [&](std::size_t x, std::size_t y, std::uint8_t q) {
+        return colors[y][spectrum_slot(x, q)];
+    };
+    cell_scan::refine(image, settings, indices, pick, decode);
+    for (std::size_t y = 0; y < H; ++y) {
+        for (std::size_t x = 0; x < W; ++x) {
+            const auto q = indices[y * W + x];
+            out.rendered[x, y] = colors[y][spectrum_slot(x, q)];
+            // Blank physical row 0; four interleaved big-endian plane words.
+            auto base = (y + 1) * 160 + (x / 16) * 8 + (x % 16) / 8;
+            for (std::size_t p = 0; p < 4; ++p)
+                if (q & (std::size_t{1} << p))
+                    out.bytes[base + p * 2] |= static_cast<std::uint8_t>(0x80 >> (x % 8));
+        }
+    }
     for (auto& row : colors)
         out.palette.insert(out.palette.end(), row.begin(), row.end());
     return out;

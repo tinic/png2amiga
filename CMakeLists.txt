@@ -3100,6 +3100,10 @@ sys.exit(0 if ok else 1)")
                 ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_degas.py
                 $<TARGET_FILE:png2amiga> ${mode})
     endforeach()
+    add_test(NAME cell-stroke-detail
+        COMMAND ${PNG2AMIGA_PYTHON} -B
+            ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_strokes.py
+            $<TARGET_FILE:png2amiga>)
     add_test(NAME indexed-channel-detail
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_channels.py

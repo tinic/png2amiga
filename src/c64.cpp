@@ -1,4 +1,5 @@
 #include "c64.hpp"
+#include "cell_scan.hpp"
 #include "cell_graph_refine.hpp"
 #include "cell_refine.hpp"
 
@@ -604,6 +605,10 @@ Result<EncodeResult> encode_multicolor(const Image& image,
         return {chosen, thr};
     };
     (void)dither::diffuse_raw_buffer(image, settings, pick);
+    cell_scan::refine(
+        image, settings, indices, pick, [&](std::size_t x, std::size_t y, std::uint8_t q) {
+            return pal_lin[cell_quad[y / kCellH * kCols + x / kCellW][q]];
+        });
 
     // Render + pack bitmap / screen / color RAM from the dithered
     // per-pixel indices.
@@ -875,6 +880,10 @@ Result<EncodeResult> encode_hires(const Image& image,
         return {chosen, thr};
     };
     (void)dither::diffuse_raw_buffer(image, settings, pick);
+    cell_scan::refine(
+        image, settings, indices, pick, [&](std::size_t x, std::size_t y, std::uint8_t q) {
+            return pal_lin[cell_pair[y / kHiCellH * kHiCols + x / kHiCellW][q]];
+        });
 
     for (std::size_t cy = 0; cy < kHiRows; ++cy) {
         for (std::size_t cx = 0; cx < kHiCols; ++cx) {
@@ -1143,6 +1152,11 @@ Result<EncodeResult> encode_fli(const Image& image,
         return {chosen, thr};
     };
     (void)dither::diffuse_raw_buffer(image, settings, pick);
+    cell_scan::refine(
+        image, settings, indices, pick, [&](std::size_t x, std::size_t y, std::uint8_t q) {
+            if (x / kCellW < kFliBugCols) return pal_lin[kFliBugColor];
+            return pal_lin[cell_quads[y / kCellH * kCols + x / kCellW][y % kCellH][q]];
+        });
 
     // Pack bitmap (40×25×8) + 8 screen RAMs + color RAM, render preview.
     for (std::size_t cy = 0; cy < kRows; ++cy) {
@@ -1364,6 +1378,11 @@ Result<EncodeResult> encode_afli(const Image& image,
         return {chosen, thr};
     };
     (void)dither::diffuse_raw_buffer(image, settings, pick);
+    cell_scan::refine(
+        image, settings, indices, pick, [&](std::size_t x, std::size_t y, std::uint8_t q) {
+            if (x / kHiCellW < kFliBugCols) return pal_lin[kFliBugColor];
+            return pal_lin[cell_pairs[y / kHiCellH * kHiCols + x / kHiCellW][y % kHiCellH][q]];
+        });
 
     // Pack bitmap + screen RAMs, render preview.
     for (std::size_t cy = 0; cy < kHiRows; ++cy) {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ham.hpp"
+#include "pipeline.hpp"
 #include "ssimulacra2.hpp"
 
 #include <algorithm>
@@ -55,6 +56,34 @@ inline int check_ham_quality() {
                 return 1;
             }
             previous = score(preview);
+        }
+    }
+    // A stream switch after a MODIFY must inherit the same held color
+    // that the preview used. Decode the packed planes independently.
+    opts.external_palette.clear();
+    opts.best = false;
+    for (bool aga : {false, true}) {
+        const auto mode = aga ? amiga::Mode::ham8 : amiga::Mode::ham6;
+        const auto chipset = aga ? amiga::Chipset::aga : amiga::Chipset::ocs;
+        const std::size_t bits = aga ? 6 : 4;
+        auto base = ham::encode_ham_copper(image, mode, chipset, opts);
+        if (!base) return 1;
+        auto before = ham::render_ham_copper(base->planes, base->scanline_palettes, bits);
+        if (!before) return 1;
+        pipeline::PipelineResult result;
+        result.copper = true;
+        result.planes = base->planes;
+        result.scanline_palettes = base->scanline_palettes;
+        result.rendered = *before;
+        float error = base->total_error;
+        ham::refine_fixed_ham(
+            image, {opts.dither_method, opts.dither_strength, opts.error_clamp}, 8, result, error);
+        auto decoded = ham::render_ham_copper(result.planes, base->scanline_palettes, bits);
+        if (!decoded || !std::ranges::equal(decoded->pixels(), result.rendered.pixels()) ||
+            result.scanline_palettes != base->scanline_palettes || !std::isfinite(error) ||
+            !std::isfinite(score(*decoded)) || score(*decoded) < score(*before)) {
+            std::println(stderr, "Sliced HAM{} refinement failed", bits + 2);
+            return 1;
         }
     }
     return 0;

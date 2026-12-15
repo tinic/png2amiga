@@ -361,17 +361,6 @@ GenesisResult cluster_tiles_into_palettes_sh(const Image& image, float palette_d
     return res;
 }
 
-namespace {
-
-// A difference of luma residuals is the error in a signed source step.
-// Keep a color term and a 2x2 mean term so a flat but wrong tile can't
-// win just by removing the dither pattern.
-struct TileCost {
-    float detail;
-    float tone;
-    float luma;
-};
-
 TileCost tile_error(const Image& source, const Image& output, std::size_t x0, std::size_t y0) {
     float sum = 0, tone = 0, luma = 0;
     float dy[kTileSide][kTileSide];
@@ -402,8 +391,6 @@ TileCost tile_error(const Image& source, const Image& output, std::size_t x0, st
     return {sum, tone, luma};
 }
 
-}  // namespace
-
 void render_tiles(const Image& image,
                   const dither::Settings& dith,
                   GenesisResult& res,
@@ -425,7 +412,7 @@ void render_tiles(const Image& image,
     std::vector<std::uint8_t> initial = res.tile_palette;
     if (shadow)
         for (std::size_t i = 0; i < cells; ++i)
-            initial[i] += res.tile_shadow[i] * kPaletteCount;
+            initial[i] = static_cast<std::uint8_t>(initial[i] + res.tile_shadow[i] * kPaletteCount);
 
     auto render = [&](const std::vector<std::uint8_t>& map, Image& out, bool trial) {
         auto& idx = res.pixel_index;

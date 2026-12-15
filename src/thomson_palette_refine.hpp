@@ -164,6 +164,14 @@ inline EncodeResult refine_palette(const Image& source,
                 if (refined) consider(std::move(*refined));
             }
     }
+    // Keep intermediate dot changes out of the palette search. Rescan
+    // just the winning palette, preserving its original score as a floor.
+    if (!cells && palette_pairs::regular_diffusion(settings)) {
+        FormeCouleurParams fc;
+        fc.final_scan = true;
+        auto trial = encode(source, mode, settings, fc, &winner.palette);
+        if (trial) consider(std::move(*trial));
+    }
     return winner;
 }
 }  // namespace png2amiga::thomson

@@ -1,4 +1,5 @@
 #include "thomson.hpp"
+#include "cell_scan.hpp"
 #include "cell_refine.hpp"
 #include "cell_graph_refine.hpp"
 
@@ -149,7 +150,9 @@ Result<EncodeResult> encode_formecouleur(const Image& image,
                                          const PalView& view,
                                          const dither::Settings& settings,
                                          const FormeCouleurParams& fc,
-                                         bool refine_cells = false, bool msx = false) {
+                                         bool refine_cells = false,
+                                         bool msx = false,
+                                         bool strokes = true) {
     const std::size_t W = msx ? image.width() : 320;
     const std::size_t H = msx ? image.height() : 200;
     constexpr std::size_t kCellW = 8;
@@ -315,6 +318,11 @@ Result<EncodeResult> encode_formecouleur(const Image& image,
         return {chosen, thr};
     };
     (void)dither::diffuse_raw_buffer(image, settings, pick);
+    if (strokes)
+        cell_scan::refine(
+            image, settings, indices, pick, [&](std::size_t x, std::size_t y, std::uint8_t q) {
+                return view.lin[cell_pair[y * kCols + x / kCellW][q]];
+            });
 
     if (refine_cells && !dither::uses_error_diffusion(settings.method)) {
         cell_graph_refine::Model m;
@@ -515,7 +523,8 @@ Result<EncodeResult> encode(const Image& image,
             return encode_formecouleur(image, to770_view(), settings, fc, refine_cells);
         auto pal = (to8_palette && to8_palette->size() == 16) ? *to8_palette
                                                              : quantize_to8(image, 16);
-        auto r = encode_formecouleur(image, make_view(pal), settings, fc, refine_cells);
+        auto r = encode_formecouleur(
+            image, make_view(pal), settings, fc, refine_cells, false, fc.final_scan);
         if (!r) return r;
         // TO7/70 has a fixed palette → no .pal emitted; TO8 carries it.
         if (mode == amiga::Mode::thomson_to8_320x16) r->palette = pal;

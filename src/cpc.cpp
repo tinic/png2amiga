@@ -346,6 +346,7 @@ Result<EncodeResult> encode(const Image& image,
         }
     }
 
+    palette_pairs::refine_strokes(image, inks, dres, settings);
     EncodeResult res;
     const int smode = amiga::cpc_screen_mode(mode);
     res.screen = pack_screen(smode, dres.indices, W);

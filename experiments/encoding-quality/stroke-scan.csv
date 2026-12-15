@@ -1,0 +1,225 @@
+source,flags,before_s2,after_s2,delta
+fantasy.png,--mode lores,64.73,64.73,0.00
+fantasy.png,--mode ehb,67.86,67.91,0.05
+fantasy.png,--mode ham6,74.59,75.13,0.54
+fantasy.png,--mode ham8,82.89,82.89,0.00
+fantasy.png,--mode hires,38.59,38.59,0.00
+fantasy.png,--mode ham6-hires,76.41,76.85,0.44
+fantasy.png,--mode ham8-hires,84.37,84.37,0.00
+fantasy.png,--mode lores-lace,57.34,57.35,0.01
+fantasy.png,--mode ehb-lace,57.38,57.45,0.07
+fantasy.png,--mode ham6-lace,71.01,71.76,0.75
+fantasy.png,--mode ham8-lace,80.98,80.98,0.00
+fantasy.png,--mode hires-lace,21.43,21.49,0.06
+fantasy.png,--mode ham6-hires-lace,72.98,73.59,0.61
+fantasy.png,--mode ham8-hires-lace,82.11,82.11,0.00
+fantasy.png,--mode c64-multicolor,-1.91,-0.84,1.07
+fantasy.png,--mode c64-hires,-30.18,-28.95,1.23
+fantasy.png,--mode c64-fli,-55.57,-55.55,0.02
+fantasy.png,--mode c64-afli,-59.99,-59.94,0.05
+fantasy.png,--mode c64-petscii,-57.34,-57.34,0.00
+fantasy.png,--mode c64-charset-hires,-63.63,-63.63,0.00
+fantasy.png,--mode c64-charset-multicolor,-62.40,-62.40,0.00
+fantasy.png,--mode stf-low,37.85,37.89,0.04
+fantasy.png,--mode stf-med,-37.41,-37.41,0.00
+fantasy.png,--mode stf-hi,-64.23,-64.23,0.00
+fantasy.png,--mode ste-low,42.35,42.45,0.10
+fantasy.png,--mode ste-med,-12.64,-12.53,0.11
+fantasy.png,--mode ste-hi,-64.23,-64.23,0.00
+fantasy.png,--mode vga-13h,86.19,86.25,0.06
+fantasy.png,--mode vga-10h,39.18,39.38,0.20
+fantasy.png,--mode vga-12h,36.21,36.76,0.55
+fantasy.png,--mode ega-320,5.86,5.86,0.00
+fantasy.png,--mode ega-640,1.37,1.37,0.00
+fantasy.png,--mode ega-hi,18.27,18.47,0.20
+fantasy.png,--mode tandy-320,,,
+fantasy.png,--mode tandy-160,,,
+fantasy.png,--mode tandy-640,,,
+fantasy.png,--mode cga-320,-124.44,-124.44,0.00
+fantasy.png,--mode cga-640,-64.05,-64.05,0.00
+fantasy.png,--mode cga-composite-hires,-46.10,-46.10,0.00
+fantasy.png,--mode cga-160,,,
+fantasy.png,--mode cga-160x200,,,
+fantasy.png,--mode cga-text80x200,-13.27,-13.27,0.00
+fantasy.png,--mode cga-text80x100,-13.63,-13.63,0.00
+fantasy.png,--mode cga-text80x50,-32.37,-32.37,0.00
+fantasy.png,--mode cga-text80x25,-55.25,-55.25,0.00
+fantasy.png,--mode cga-text40x200,-19.31,-19.31,0.00
+fantasy.png,--mode cga-text40x100,-18.67,-18.67,0.00
+fantasy.png,--mode snes-mode7-256,-18.65,-18.65,0.00
+fantasy.png,--mode snes-mode7-direct,-21.22,-21.22,0.00
+fantasy.png,--mode genesis-h32,43.37,43.37,0.00
+fantasy.png,--mode genesis-h40,44.17,44.17,0.00
+fantasy.png,--mode genesis-h32-sh,44.79,44.79,0.00
+fantasy.png,--mode genesis-h40-sh,44.30,44.30,0.00
+fantasy.png,--mode gba-mode3,93.37,93.37,0.00
+fantasy.png,--mode gba-mode4,87.08,87.14,0.06
+fantasy.png,--mode gba-mode5,93.74,93.74,0.00
+fantasy.png,--mode zx-spectrum,-64.78,-64.43,0.35
+fantasy.png,--mode stf-spectrum512,60.49,60.49,0.00
+fantasy.png,--mode ste-spectrum4096,69.60,69.62,0.02
+fantasy.png,--mode msx1-screen2,-62.56,-61.21,1.35
+fantasy.png,--mode msx2-screen5,38.30,38.31,0.01
+fantasy.png,--mode msx2-screen6,-32.89,-32.89,0.00
+fantasy.png,--mode msx2-screen7,33.32,33.33,0.01
+fantasy.png,--mode msx2-screen8,64.14,64.58,0.44
+fantasy.png,--mode thomson-to7-320x16,-58.56,-56.76,1.80
+fantasy.png,--mode thomson-to8-320x16,-16.61,-13.75,2.86
+fantasy.png,--mode thomson-to8-160x16,18.11,18.18,0.07
+fantasy.png,--mode thomson-to8-320x4,-33.03,-32.00,1.03
+fantasy.png,--mode thomson-to8-640x2,-60.58,-60.58,0.00
+fantasy.png,--mode ted-multicolor,31.13,31.13,0.00
+fantasy.png,--mode ted-hires,7.71,7.71,0.00
+fantasy.png,--mode sms-mode4,0.64,0.64,0.00
+fantasy.png,--mode gg-mode4,52.25,52.25,0.00
+fantasy.png,--mode cpc-mode0,-8.96,-8.60,0.36
+fantasy.png,--mode cpc-mode1,-51.63,-49.09,2.54
+fantasy.png,--mode cpc-mode2,-94.04,-89.92,4.12
+fantasy.png,--mode cpc-plus-mode0,50.28,50.59,0.31
+fantasy.png,--mode cpc-plus-mode1,-28.22,-28.15,0.07
+fantasy.png,--mode cpc-plus-mode2,-63.98,-63.96,0.02
+fantasy.png,--mode nibnib --width 128 --height 88,55.87,55.87,0.00
+fantasy.png,--mode lores --sliced --height 32,1.45,1.45,0.00
+fantasy.png,--mode ehb --sliced --height 32,35.30,35.30,0.00
+fantasy.png,--mode ham6 --sliced --height 32,15.69,16.25,0.56
+fantasy.png,--mode ham8 --sliced --height 32,41.62,41.62,0.00
+fantasy.png,--mode hires --sliced --height 32,-39.14,-39.14,0.00
+fantasy.png,--mode ham6-hires --sliced --height 32,23.56,24.44,0.88
+fantasy.png,--mode ham8-hires --sliced --height 32,54.60,54.67,0.07
+fantasy.png,--mode lores-lace --sliced --height 32,86.05,86.05,0.00
+fantasy.png,--mode ehb-lace --sliced --height 32,86.04,86.04,0.00
+fantasy.png,--mode ham6-lace --sliced --height 32,84.04,84.23,0.19
+fantasy.png,--mode ham8-lace --sliced --height 32,87.18,87.18,0.00
+fantasy.png,--mode hires-lace --sliced --height 32,-41.21,-41.21,0.00
+fantasy.png,--mode ham6-hires-lace --sliced --height 32,25.13,25.97,0.84
+fantasy.png,--mode ham8-hires-lace --sliced --height 32,56.19,56.31,0.12
+fantasy.png,--mode lores --dpf --height 32,-42.76,-42.76,0.00
+fantasy.png,--mode lores --dpf --height 32 --sliced,-37.68,-37.68,0.00
+fantasy.png,--mode hires --chipset aga --depth 8 --height 32,40.97,40.97,0.00
+fantasy.png,--mode hires --chipset aga --depth 8 --height 32 --sliced,39.57,39.57,0.00
+fantasy.png,--mode lores --chipset aga --depth 8 --height 32,65.95,65.95,0.00
+fantasy.png,--mode lores --chipset aga --depth 8 --height 32 --sliced,63.21,63.21,0.00
+fantasy.png,--mode ehb --strips --width 320 --height 16 --slice-changes 1,76.04,76.04,0.00
+fantasy.png,--mode ham6 --strips --width 320 --height 16 --slice-changes 1,83.77,84.37,0.60
+fantasy.png,--mode lores --dpf --strips --width 320 --height 16 --slice-changes 1,76.47,76.47,0.00
+fantasy.png,--mode lores --depth 1 --strips --width 320 --height 16 --slice-changes 1,68.63,68.63,0.00
+fantasy.png,--mode lores --depth 2 --strips --width 320 --height 16 --slice-changes 1,77.85,77.85,0.00
+fantasy.png,--mode lores --depth 3 --strips --width 320 --height 16 --slice-changes 1,81.93,81.93,0.00
+fantasy.png,--mode lores --depth 4 --strips --width 320 --height 16 --slice-changes 1,81.95,81.95,0.00
+fantasy.png,--mode ham6 --width 96 --height 48 --sliced --dither none,1.58,1.58,0.00
+fantasy.png,--mode ham6 --width 96 --height 48 --sliced --dither opt-checker,-24.43,-24.43,0.00
+fantasy.png,--mode ham6 --width 96 --height 48 --sliced --dither bayer4x4,-9.50,-9.50,0.00
+fantasy.png,--mode ham6 --width 96 --height 48 --sliced --dither atkinson,-3.63,-3.15,0.48
+fantasy.png,--mode ham8 --width 96 --height 48 --sliced --dither none,27.91,27.91,0.00
+fantasy.png,--mode ham8 --width 96 --height 48 --sliced --dither opt-checker,11.38,11.38,0.00
+fantasy.png,--mode ham8 --width 96 --height 48 --sliced --dither bayer4x4,15.28,15.28,0.00
+fantasy.png,--mode ham8 --width 96 --height 48 --sliced --dither atkinson,27.95,27.95,0.00
+fantasy.png,--mode ehb --width 96 --height 48 --sliced --dither none,19.89,19.89,0.00
+fantasy.png,--mode ehb --width 96 --height 48 --sliced --dither opt-checker,8.28,8.28,0.00
+fantasy.png,--mode ehb --width 96 --height 48 --sliced --dither bayer4x4,6.20,6.20,0.00
+fantasy.png,--mode ehb --width 96 --height 48 --sliced --dither atkinson,14.41,14.41,0.00
+fantasy.png,--mode lores --width 96 --height 48 --sliced --dither none,-8.19,-8.19,0.00
+fantasy.png,--mode lores --width 96 --height 48 --sliced --dither opt-checker,-20.27,-20.27,0.00
+fantasy.png,--mode lores --width 96 --height 48 --sliced --dither bayer4x4,-11.45,-11.45,0.00
+fantasy.png,--mode lores --width 96 --height 48 --sliced --dither atkinson,-12.69,-12.69,0.00
+fantasy.png,--mode ham6 --width 96 --height 48 --sliced --ham-fast,-10.70,-10.70,0.00
+fantasy.png,--mode ham6 --width 96 --height 48 --sliced --ham-metric srgb-mse,-15.74,-15.74,0.00
+fantasy.png,--mode ham6 --width 96 --height 48 --sliced --dither-strength 0,-11.17,-11.17,0.00
+fantasy.png,--mode ham8 --width 96 --height 48 --sliced --ham-fast,27.95,27.95,0.00
+fantasy.png,--mode ham8 --width 96 --height 48 --sliced --ham-metric srgb-mse,23.29,23.29,0.00
+fantasy.png,--mode ham8 --width 96 --height 48 --sliced --dither-strength 0,27.95,27.95,0.00
+fantasy.png,--mode gba-mode3 --dither none,92.10,92.10,0.00
+fantasy.png,--mode gba-mode3 --dither bayer4x4,68.19,68.19,0.00
+fantasy.png,--mode gba-mode3 --dither atkinson,93.36,93.36,0.00
+fantasy.png,--mode gba-mode5 --dither none,92.44,92.44,0.00
+fantasy.png,--mode gba-mode5 --dither bayer4x4,70.33,70.33,0.00
+fantasy.png,--mode gba-mode5 --dither atkinson,93.67,93.67,0.00
+digits.png,--mode lores --depth 1 --no-scale,-55.08,-55.08,0.00
+digits.png,--mode lores --depth 1 --no-scale --dither sierra-lite,-55.11,-55.09,0.02
+digits.png,--mode lores --depth 2 --no-scale,8.03,8.03,0.00
+digits.png,--mode lores --depth 2 --no-scale --dither sierra-lite,7.79,7.79,0.00
+digits.png,--mode lores --depth 3 --no-scale,44.78,44.80,0.02
+digits.png,--mode lores --depth 3 --no-scale --dither sierra-lite,45.43,45.43,0.00
+digits.png,--mode lores --depth 4 --no-scale,62.10,62.10,0.00
+digits.png,--mode lores --depth 4 --no-scale --dither sierra-lite,62.19,62.19,0.00
+digits.png,--mode lores --depth 5 --no-scale,72.95,72.96,0.01
+digits.png,--mode lores --depth 5 --no-scale --dither sierra-lite,75.46,75.48,0.02
+digits.png,--mode lores --depth 6 --no-scale --chipset aga,88.34,88.34,0.00
+digits.png,--mode lores --depth 7 --no-scale --chipset aga,92.19,92.20,0.01
+digits.png,--mode lores --depth 8 --no-scale --chipset aga,94.71,94.71,0.00
+asterix.png,"--mode lores --depth 5 --best --crop 720,496,96,64 --no-scale",79.25,79.25,0.00
+maui.jpg,--mode c64-multicolor,4.19,4.19,0.00
+maui.jpg,--mode c64-hires,-26.21,-25.33,0.88
+maui.jpg,--mode c64-afli,-59.46,-59.46,0.00
+maui.jpg,--mode c64-fli,-56.24,-56.24,0.00
+maui.jpg,--mode ted-hires,2.09,2.09,0.00
+maui.jpg,--mode ted-multicolor,21.01,21.01,0.00
+maui.jpg,--mode zx-spectrum,-62.31,-62.09,0.22
+maui.jpg,--mode ste-spectrum4096,68.17,68.31,0.14
+maui.jpg,--mode stf-spectrum512,56.98,57.13,0.15
+maui.jpg,--mode msx1-screen2,-49.86,-48.94,0.92
+maui.jpg,--mode thomson-to7-320x16,-54.26,-53.71,0.55
+maui.jpg,--mode thomson-to8-320x16,-1.95,-1.17,0.78
+maui.jpg,--mode sms-mode4,10.78,10.78,0.00
+maui.jpg,--mode gg-mode4,48.1,48.74,0.64
+maui.jpg,--mode cpc-mode1,-42.43,-41.33,1.10
+maui.jpg,--mode cpc-mode2,-65.87,-65.87,0.00
+maui.jpg,--mode cpc-plus-mode0,44.51,45.57,1.06
+maui.jpg,--mode msx2-screen8,58.69,58.98,0.29
+asterix.png,--mode c64-multicolor,5.26,5.89,0.63
+asterix.png,--mode c64-hires,-23.2,-22.98,0.22
+asterix.png,--mode c64-afli,-39.83,-39.8,0.03
+asterix.png,--mode c64-fli,-13.76,-13.76,0.00
+asterix.png,--mode ted-hires,-4.89,-4.51,0.38
+asterix.png,--mode ted-multicolor,23.93,24.2,0.27
+asterix.png,--mode zx-spectrum,-61.4,-60.97,0.43
+asterix.png,--mode ste-spectrum4096,68.32,68.42,0.10
+asterix.png,--mode stf-spectrum512,62.97,62.98,0.01
+asterix.png,--mode msx1-screen2,-35.93,-35.08,0.85
+asterix.png,--mode thomson-to7-320x16,-37.55,-36.79,0.76
+asterix.png,--mode thomson-to8-320x16,17.04,17.04,0.00
+asterix.png,--mode sms-mode4,3.25,3.44,0.19
+asterix.png,--mode gg-mode4,61.47,61.99,0.52
+asterix.png,--mode cpc-mode1,-23.65,-23.33,0.32
+asterix.png,--mode cpc-mode2,-54.04,-53.86,0.18
+asterix.png,--mode cpc-plus-mode0,59.76,59.89,0.13
+asterix.png,--mode msx2-screen8,71.67,71.74,0.07
+jungle.webp,--mode c64-multicolor,4.78,4.85,0.07
+jungle.webp,--mode c64-hires,-39.15,-38.01,1.14
+jungle.webp,--mode c64-afli,-63.71,-63.69,0.02
+jungle.webp,--mode c64-fli,-63.01,-62.97,0.04
+jungle.webp,--mode ted-hires,2.49,2.49,0.00
+jungle.webp,--mode ted-multicolor,35.67,35.7,0.03
+jungle.webp,--mode zx-spectrum,-64.17,-63.95,0.22
+jungle.webp,--mode ste-spectrum4096,71.48,71.52,0.04
+jungle.webp,--mode stf-spectrum512,59.24,59.24,0.00
+jungle.webp,--mode msx1-screen2,-63.75,-63.11,0.64
+jungle.webp,--mode thomson-to7-320x16,-63.53,-63.23,0.30
+jungle.webp,--mode thomson-to8-320x16,-40.01,-37.3,2.71
+jungle.webp,--mode sms-mode4,-21.62,-21.55,0.07
+jungle.webp,--mode gg-mode4,63.43,64.15,0.72
+jungle.webp,--mode cpc-mode1,-51.15,-47.58,3.57
+jungle.webp,--mode cpc-mode2,-65.79,-65.58,0.21
+jungle.webp,--mode cpc-plus-mode0,57.92,58.54,0.62
+jungle.webp,--mode msx2-screen8,61.69,62.01,0.32
+ramps.png,--mode c64-multicolor,-25.37,-25.37,0.00
+ramps.png,--mode c64-hires,-45.24,-45.24,0.00
+ramps.png,--mode c64-afli,-64.56,-64.56,0.00
+ramps.png,--mode c64-fli,-64.15,-64.15,0.00
+ramps.png,--mode ted-hires,-9.41,-9.41,0.00
+ramps.png,--mode ted-multicolor,8.17,8.94,0.77
+ramps.png,--mode zx-spectrum,-57.13,-56.11,1.02
+ramps.png,--mode ste-spectrum4096,57.5,57.5,0.00
+ramps.png,--mode stf-spectrum512,52.58,52.58,0.00
+ramps.png,--mode msx1-screen2,-60.18,-60.18,0.00
+ramps.png,--mode thomson-to7-320x16,-57.92,-57.76,0.16
+ramps.png,--mode thomson-to8-320x16,-4.52,-3.37,1.15
+ramps.png,--mode sms-mode4,12.72,12.72,0.00
+ramps.png,--mode gg-mode4,53.23,53.23,0.00
+ramps.png,--mode cpc-mode1,-64.29,-64.25,0.04
+ramps.png,--mode cpc-mode2,-113.27,-113.27,0.00
+ramps.png,--mode cpc-plus-mode0,33.92,34.33,0.41
+ramps.png,--mode msx2-screen8,39.67,39.67,0.00
+digits.png,--mode tandy-160 --no-scale,-27.07,-26.67,0.40
+digits.png,--mode tandy-320 --no-scale,-29.57,-29.14,0.43
+digits.png,--mode tandy-640 --no-scale,-36.31,-36.31,0.00
