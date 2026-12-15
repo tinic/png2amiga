@@ -5254,3 +5254,283 @@ below use decoded scores and equal weight per frame.
   two programmable colors with the CPC Plus approach, using
   actual TO8 levels. Replay eight bits from page B then eight
   from A. Recheck the local comparison URLs after refresh.
+
+## 2026-12-15 · Stroke recovery in regular AGA diffusion
+
+Start at b2f8f860 (encoder 8bb31875). The last wrapper completed
+its web build and verified origin/main. Reuse the 320-wide Atkinson
+HAM6 Strips measurements with default swaps from
+full-strips-abe87528.json. From 360bb4af to abe87528 fantasy.jpg
+improved 79.25 → 79.67 S2 and photo.jpg improved 66.99 → 67.22.
+
+### Inspection and experiment
+
+Regular Amiga 64–256 color auto palettes already have a channel fit,
+unused-register refill and selection between diffusion patterns
+down to nested patches. The later individual dot search runs only
+on smaller palettes. Test that search on the finished AGA patterns.
+Separately count which missed strokes can be recovered by moving
+one register while keeping its assignments fixed. Use the 224×144
+native targets and decoded results from nested-detail.csv. Checked
+the cached detail columns against the original sources. Recheck
+current Release exports before drawing conclusions.
+
+### Development trials
+
+Use Floyd–Steinberg at default strength and clamp on Asterix,
+chuck29, digits-aa, grungy, ramps and space3 at 64 colors,
+digits-aa at 128 and 256 and macaw at 256. Work in byte luma
+with the same coefficients and axial steps as details.py.
+Compare S2 on native decoded PNGs at two decimals.
+
+- On macaw, 2,358 of 21,546 steps of at least four levels
+  reversed. Group by the unordered pair of displayed colors.
+  The 360 pairs include one responsible for 198 reversals. For
+  the less frequent endpoint, change a single channel by the
+  smallest integer that flips the ordering. Never move black.
+  Of 812 distinct in-range proposals, 254 kept all previously
+  correct directions. Only three also kept edge, all-step, dark,
+  8×8 tone, RGB and one-pixel return errors from increasing.
+  They scored 92.64, 92.65 and 92.65 against 92.65. On Asterix
+  and space3 none of 104 and 200 moves respectively passed.
+  Both 64- and 256-color digits had zero reversals, but 667 and
+  one flat step respectively. A shared slot cannot separate two
+  dots assigned to that same slot. Reject the register change.
+- Use the existing individual dot search with the aligned 2×2
+  test. Nine S2 ties. Also require that no incident step of at
+  least four levels gets worse. Three wins, +0.008 mean.
+- Instead try a second nested selection with the shadow contrast
+  guard applied to the entire palette. Guard the direction of
+  steps in all tones and check overlapping 2×2 RGB sums when
+  replacing a single dot. Require nonincreasing full-frame RGB
+  error against each previous winner. Try both initial scan
+  directions, OKLab or opsin lightness and decision feedback
+  of 0.25 or 0.75 on lightness with 1.4 on color. Six wins,
+  +0.030 mean. Interleaving another phase with directional
+  attenuation 512 and lightness feedback 0.5 gave seven wins
+  but space3 still gained just 0.04.
+- With attenuation 512 throughout and lightness feedback 0.1
+  and 0.5, space3 improved 77.11 → 77.23. Seven wins, +0.039
+  mean. Insert a higher lightness weight (8 instead of 3) at
+  attenuation 128 with 0.25 lightness and 0.8 color feedback.
+  Seven wins, +0.042 mean. Compared with the previous trial,
+  chuck29 gained another 0.04 and edge MAE fell another 0.023.
+  Grungy gave back 0.01 and its one-pixel return tied baseline.
+  Macaw and the exact ramps crop remained tied. Keep this last
+  combination and check other images and kernels.
+
+### Retained search
+
+The final pass follows the original nested selection only for
+regular Amiga indexed palettes above 32 colors. Keep the palette
+fixed and use the requested diffusion kernel. Scale each transfer
+by 1 / (1 + attenuation × squared source luma difference) in
+normalized sRGB. This lets residuals travel along a contour more
+easily than across it. Keep the explicit strength, clamp and
+serpentine option. Compare the 12 patterns one at a time. Test
+1×1, 2×2 and 4×4 changes, then their combined effect inside 8×8
+tiles. Check the incident steps at both sizes, including across
+borders. Protect correct directions on source steps of at least
+four levels, never reverse a flat rendering of such a step and
+never increase its overshoot when both endpoints are below 32.
+
+Each accepted frame must beat its predecessor by over 0.001 S2.
+Keep the existing strong-edge, dark, all-step, one-pixel return,
+8×8 tone and contrast loss checks against the prior nested result.
+The full-frame loss allowance remains 0.1 byte. The extra pass
+uses the same temporary storage and scoring code. No changes to
+the shared dispatch, packed format or register constraints.
+
+A separate offline macaw trial used the spare 256th color. For
+each of the 16 most frequent reversed pairs, collect the unique
+positions on one side and replace just those dots with their
+rounded mean source RGB. Repeat for the opposite side. Of 32
+trials, 29 recovered at least one direction. Twelve also kept
+every correct step and never reversed a flat one. Four passed
+the frame checks used for the single-channel trial and scored
+92.64 twice and 92.65 twice. Reject. For the most frequent pair,
+changing (195,17,15) to (195,13,13) locally recovered 200 steps
+without losing a correct one. The other endpoint recovered 204
+but lost 55. Investigate which 2×2 windows have room for a change
+before assigning the new color.
+
+### Rotation through the inventory
+
+Inspected the Tandy path in main.cpp, api.cpp and tandy.hpp. The
+CLI delegates to the API. Exact RGBI art bypasses diffusion. At
+640 pixels the encoder exhaustively picks four of 16 swatches on
+64 histogram means before diffusion. At 160 and 320 all 16 inks
+are available. No encoder changes here.
+
+Replayed the native raw exports for all three widths with default
+Floyd–Steinberg on the digit fixture tiled from the upper left
+and clipped to 200 rows. Use two 8 KiB banks at 160, four banks
+otherwise. Decode high then low nibbles or, at 640, adjacent low
+and high bitplanes MSB first. Read the 16 trailing register IDs
+and use the RGBI table including brown. All three matched API
+pixels exactly. These are single baseline measurements to guide
+the next pass. The three targets have different crops.
+
+| Tandy width | S2 | Strong-edge MAE | Dark MAE | One-pixel return |
+|---|---:|---:|---:|---:|
+| 160 | −27.32 | 39.80 | 31.28 | 12.89 |
+| 320 | −30.22 | 39.94 | 32.85 | 13.06 |
+| 640 | −37.09 | 39.92 | 35.62 | 10.67 |
+
+On the first 224×144 at 640 the selected registers were 0, 7, 8
+and 15. Dark digits had mean directed contrast 21.49 versus 6.64
+in the source with 60.91% flat and 6.90% reversed. At 320 the
+same region measured 20.35 with 60.08% flat and 7.62% reversed.
+
+### Measured AGA quality
+
+[30 before and after pairs](aga-strokes-detail.csv) at 224×144
+Lores without scaling. Use centered opaque RGB crops saved as PNG
+and the antialiased digit fixture. Invert nearest-neighbor display
+scaling before measuring. Rescore the native pixels with the starting
+Release CLI's --score-vs against those exact files. Verified all
+30 cached starting S2 scores against nested-detail.csv and every
+source against the examples or generated fixture. The cleaned build
+reproduced the nine development results pixel for pixel. Kept the
+sources and both native renders under the ignored local directory
+build/encoding-quality/b2f8f860-aga with base and candidate suffixes.
+
+| Colors | Wins / ties | S2 | Strong-edge MAE | Dark MAE | One-pixel return |
+|---|---:|---:|---:|---:|---:|
+| 64 | 9 / 1 | 86.424 → 86.490 | 3.523 → 3.501 | 2.289 → 2.266 | 0.920 → 0.909 |
+| 128 | 9 / 1 | 90.772 → 90.820 | 2.535 → 2.506 | 1.267 → 1.248 | 0.780 → 0.762 |
+| 256 | 8 / 2 | 92.882 → 92.912 | 2.391 → 2.374 | 0.968 → 0.959 | 0.722 → 0.715 |
+
+- Mean S2 rose 90.026 → 90.074. Of the 21 combinations held out
+  during this pass, 19 improved (+0.050 mean across 21). Atkinson
+  digits, Jarvis chuck29, Sierra Lite space3 and Stucki Asterix
+  gained 0.04, 0.07, 0.07 and 0.05. The ties were macaw and
+  three perfect ramps. Dark means include only images with 100 or
+  more pairs below 32 (7, 6 and 7 respectively). All means weight
+  each eligible frame equally.
+- Over 911,262 axial steps spanning at least four byte levels,
+  correct directions rose 854,590 → 855,864. Reversals fell
+  7,299 → 6,934. Of 88,540 such dark steps, correct directions
+  rose 85,199 → 85,247 and reversals fell 268 → 258. Independently
+  checked every pair. No correct direction was lost, no flat step
+  reversed and no dark overshoot increased on these steps.
+- Strong-edge (at least 20) loss fell 1.541 → 1.525, excess
+  1.275 → 1.269. Loss rose by 0.00014 on 128-color digits.
+  Excess rose by 0.005 on 128-color space3 and 0.00043 on Stucki
+  Asterix. No increases in frame edge MAE, dark, one-pixel return,
+  all-step, seam, RGB or 8×8 tone errors. Six 2×2 tone errors rose
+  (largest +0.009 on maui) and three 4×4 errors rose (largest
+  +0.0022 on 3macao).
+- At 64 colors with Floyd–Steinberg, digit, horizontal, vertical
+  and checker step MAEs fell 2.142 → 2.114, 1.313 → 1.307,
+  1.925 → 1.909 and 2.434 → 2.415. One-pixel return fell
+  0.431 → 0.408. Dark vertical contrast slipped 5.067 → 5.044
+  against 5.561 in the source. Mean dark digit contrast fell
+  6.220 → 6.214 and at 128 colors 6.354 → 6.345 against 6.636.
+  At 256 colors horizontal line error rose 0.54567 → 0.54627.
+  The changes look subtle on the native digit, Asterix and space3
+  crops. The darkest rows of digits are still difficult to read.
+
+### AGA hardware replay, compatibility and cost
+
+- Alternating Release CLI order, exported the digit fixture and
+  Asterix at 64 colors with Floyd–Steinberg, space3 at 128 with
+  Sierra Lite and Asterix at 256 with Stucki. Independently read
+  CMAP and the ILBM bitplanes using check_amiga_export_replay.py.
+  All eight matched the measured crops, including the four
+  cached starting renders when checked against fresh baseline
+  exports. All four palette pairs matched byte for byte. The new
+  API previews also matched the four new CLI exports exactly.
+- Mean child CPU including startup and ILBM output increased
+  6.315 → 6.796 seconds (+7.6%). Individual times in that order
+  were 3.32 → 3.73, 3.37 → 3.77, 6.49 → 6.96 and 12.08 → 12.73.
+  Other tests ran concurrently. The new pass uses more CPU for
+  a modest increase in quality.
+- For the partial 96×59 fixture replayed Hires 64, interlaced
+  Lores 128 and interlaced Hires 256 with Atkinson, 0.67 strength,
+  0.055 clamp, register 9 locked to #cc1144 and pinned at (4,17).
+  The exported pixels matched the API. All 17 byte comparisons
+  with baseline passed. These covered AGA 64 with none, Bayer
+  4×4, opt-checker, Gilbert, zero clamp, zero strength, two
+  reserves, a supplied palette or Sliced with one change, plus
+  default OCS Lores depths 1–5, EHB, HAM6 and HAM8.
+- Built native CLI and API with the generated Release commands
+  using the new indexed_refine object. Compiled that source with
+  GCC 16 and with both Emscripten Release configurations. Unlinked
+  object sizes increased by 1,144 bytes SIMD and 1,440 scalar.
+  The wrapper checks linked sizes. All 15 analytical tests passed.
+- All 40 focused CTests passed with the two final executable paths
+  substituted in the generated CTest commands. Tightened
+  indexed-refill-detail on the 64-color fixture. It now rejects
+  the earlier return and digit errors and checks the checker,
+  edge loss and dark vertical contrast. Included AGA score floors
+  and Best versus plain, indexed detail across smaller palettes,
+  CPC Plus, Thomson, MSX2, CGA and GBA. Export replay covered
+  AGA 64–256, plain and Sliced HAM6/8, HAM6 Best, Sliced indexed
+  and dual playfield, and Strips Lores 1–4, dual playfield, EHB
+  and HAM6. No new Sliced, Strips or HAM quality claims.
+- Verified the previous wrapper's current and previous local
+  snapshots for b2f8f860 and 1eef1c18 against the committed
+  manifests and recomputed the asset hashes. HTTP requests to
+  127.0.0.1 ports 4173 and 4174 could not connect. The request
+  for approval outside the sandbox failed and the browser host
+  was unavailable. Live URL verification remains pending. The
+  wrapper handles both WASM builds, production assets, smoke and
+  manifest checks, commits, push and preview refresh after handoff.
+- Smoke coverage used all 135 survey.py cases with
+  check_api_equiv on the final CLI and API and the same native
+  224×144 Asterix crop. All previews matched, including all
+  non-Amiga families, AGA Lores and Hires, Sliced and Strips.
+  These comparisons establish parity separately from the
+  decoded quality and hardware replay above.
+
+### Makena shootout
+
+Reused the cached 320×213 target after checking pixel equality
+with the Lanczos resize of examples/makena.jpg. Timed just the
+two affected PNG commands from tools/shootout/run.sh after tests
+finished. No duplicate IFF timing. Use the harness's psnr.py and
+external SSIMULACRA2 for the table. Compared native decoded PNGs
+to the previous cached AGA shootout renders on the same target.
+
+| AGA 256 | S2 | PSNR (dB) | Edge MAE | Dark MAE | One-pixel return | New time (s) |
+|---|---:|---:|---:|---:|---:|---:|
+| Regular | 87.50 → 87.61 | 29.40 → 29.44 | 3.270 → 3.224 | 2.104 → 2.081 | 1.233 → 1.223 | 21.10 |
+| Best | 87.72 → 87.86 | 29.28 → 29.32 | 3.319 → 3.255 | 2.245 → 2.232 | 1.292 → 1.268 | 46.63 |
+
+Both lost less contrast and had less excess on strong edges.
+Best still has higher edge and dark error than regular despite
+the higher S2. The lower wall times than the last session are
+not evidence of a speedup. Use the paired CPU times above.
+Checked the two updated [shootout rows](shootout.csv) and root
+README. All 35 rows are in descending S2 order, all 13 png2amiga
+rows match the CSV, all 22 external results stayed unchanged and
+both narrative comparisons match their rows.
+
+### Next experiments
+
+- Rotate to Tandy. Test the directional kernels on the 160 and
+  320 fixed RGBI palettes, preserving the exact-art bypass. At
+  640 retain several four-ink choices from four_colors, ranking
+  the nearest two-ink mixtures on each histogram mean as well
+  as single swatches. Compare the monochrome 0, 7, 8, 15 choice
+  with a blue shadow ink and require neutral areas to stay gray.
+  Use the above raw replay and digit baseline. Include a native
+  four-ink drawing whose colors are far apart in register order.
+- In AGA, try limiting undercontrast on each dark step that was
+  already weak. Test a signed contrast sum within each 8×8 tile
+  so one weaker stroke can be balanced by another recovered one.
+  Check 64-color dark verticals, 128-color digits and maui 2×2
+  tone. For macaw, choose the spare color only after excluding
+  dots whose incident 2×2 windows already have a good RGB fit.
+  Compare to keeping the new directional winner unchanged.
+- Inspection of refine_sliced_pixels and diffuse_strips confirms
+  each already has two rendered phases. Compare incident steps
+  and overlapping RGB sums using those two actual displayed
+  colors per pixel. At a fixed position either phase already
+  respects the same row or interval, including masked Strips
+  writes. Repack and replay the chosen indices with clipped
+  Copper changes. Start with Sliced Lores Asterix and Strips
+  EHB space3. For HAM, trace each channel to the next overwrite
+  before comparing a changed pixel. Recheck both live URLs
+  after the wrapper refreshes the comparison sites.

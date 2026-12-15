@@ -854,7 +854,7 @@ PSNR measures per-channel sRGB byte error. The metrics can rank the same
 images differently.
 
 The [13 png2amiga results](experiments/encoding-quality/shootout.csv)
-are from December 13–14, 2026. The other rows retain their earlier
+are from December 13–15, 2026. The other rows retain their earlier
 measurements on this input. Time covers one PNG preview encode for
 png2amiga. The AGA, plain OCS and Copper results came from different
 sessions. Compare times across sessions with caution.
@@ -873,8 +873,8 @@ entries between rows and Strips can also change them within a row.
 
 |     | Encoder     | Mode                              | PSNR (dB) | SSIMULACRA2 | Time (s) |
 |:---:|-------------|-----------------------------------|----------:|------------:|---------:|
-| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.28     | **87.72**   |    47.57 |
-| 🟦 | png2amiga   | lores d=8 AGA                     | 29.40     | 87.50       |    29.24 |
+| 🟦 | **png2amiga** | **lores d=8 AGA + best**          | 29.32     | **87.86**   |    46.63 |
+| 🟦 | png2amiga   | lores d=8 AGA                     | 29.44     | 87.61       |    21.10 |
 | 🟦 | pngquant    | libimagequant 256 (`--speed 1`)   | 33.61     | 80.13       |     0.06 |
 | 🟦 | ffmpeg      | 256 (`palettegen`+FS)†            | 31.18     | 78.61       |     0.06 |
 | 🟪 | png2amiga   | HAM6 + sliced + strips            | 32.06     | 76.89       |    48.09 |
@@ -912,7 +912,7 @@ entries between rows and Strips can also change them within a row.
 † These entries use unconstrained palettes. At 32 colors,
 plain png2amiga scores 59.61 SSIMULACRA2 and 23.22 dB PSNR,
 compared with 51.14 and 26.08 dB for pngquant. At 256 colors, png2amiga
-AGA Best scores 87.72 and 29.28 dB,
+AGA Best scores 87.86 and 29.32 dB,
 compared with 80.13 and 33.61 dB for pngquant.
 
 (Tools not included: `pngnq-s9` — sources broken at all known

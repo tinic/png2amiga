@@ -652,16 +652,16 @@ bool select_patches(const dither::PrecomputedImage& image,
         if (protect_strokes) lumas[k] = byte_luma(color);
     }
     const auto w = image.width, h = image.height;
-    const bool small = palette.size() <= 16;
-    // On large palettes protect correctly oriented shadow strokes. With
-    // fewer inks, even a bright stroke can disappear into the background.
-    // Protect all tones there and keep flat steps from reversing as well.
+    // The first large-palette pass guards shadow direction. With few
+    // inks or the stricter contrast guard protect all tones, including
+    // flat steps that could become reversed.
+    const bool all_tones = palette.size() <= 16 || guard == StrokeGuard::shadow_contrast;
     // A neighbor outside this patch keeps its current index.
     auto loses_stroke = [&](std::size_t x, std::size_t y, std::size_t right, std::size_t bottom) {
         auto loses_step = [&](std::size_t i, std::size_t j, bool inside) {
             const auto a = byte_luma(image.image_s[i]);
             const auto b = byte_luma(image.image_s[j]);
-            if (!small && std::max(a, b) >= 32 * 10000) return false;
+            if (!all_tones && std::max(a, b) >= 32 * 10000) return false;
             if (std::abs(a - b) < 4 * 10000) return false;
             const int sign = a > b ? 1 : -1;
             const auto neighbor = inside ? other.indices[j] : frame.indices[j];
@@ -672,7 +672,7 @@ bool select_patches(const dither::PrecomputedImage& image,
             if (guard == StrokeGuard::shadow_contrast && std::max(a, b) < 32 * 10000 &&
                 after > std::max(before, std::abs(a - b)))
                 return true;
-            return (before > 0 && after <= 0) || (small && before == 0 && after < 0);
+            return (before > 0 && after <= 0) || (all_tones && before == 0 && after < 0);
         };
         for (auto row = y; row < bottom; ++row) {
             for (auto col = x; col < right; ++col) {
@@ -737,7 +737,7 @@ bool select_patches(const dither::PrecomputedImage& image,
             if (new_cost >= old_cost || new_tone > old_tone) continue;
             // A single changed dot contributes to up to four overlapping
             // 2x2 windows. Account for the current mix of all their inks.
-            if (match_color && protect_strokes && small && side == 1) {
+            if (match_color && protect_strokes && all_tones && side == 1) {
                 const auto i = y * w + x;
                 const auto change = rgb[other.indices[i]] - rgb[frame.indices[i]];
                 auto residual = [&](std::size_t j) {
@@ -1124,13 +1124,15 @@ void refine_regular(const Image& source,
     auto preserves_returns = [&](const dither::DitherResult& frame) {
         return !return_limit || edge_returns(precomputed, colors, frame) <= *return_limit;
     };
-    enum class Patches { luma, color, nested };
+    enum class Patches { luma, color, nested, directional };
     auto refine_patches = [&](Patches kind) {
         const bool match_color = kind != Patches::luma;
-        const bool nested = kind == Patches::nested;
+        const bool directional = kind == Patches::directional;
+        const bool nested = kind == Patches::nested || directional;
         if (search != RegularSearch::indexed && !(guarded_dots && nested)) return;
-        const auto guard = guarded_dots ? StrokeGuard::shadow_contrast
-                                        : nested ? StrokeGuard::direction : StrokeGuard::none;
+        const auto guard = guarded_dots || directional ? StrokeGuard::shadow_contrast
+                           : nested                    ? StrokeGuard::direction
+                                                       : StrokeGuard::none;
         const auto start = best;
         patch_limit = detail_error(precomputed, colors, output);
         if (match_color) return_limit = edge_returns(precomputed, colors, output);
@@ -1147,7 +1149,9 @@ void refine_regular(const Image& source,
                 // Include steps crossing patch boundaries and partial tiles.
                 const auto error = detail_error(precomputed, colors, trial);
                 if (error.preserves(*patch_limit) && preserves_steps(error) &&
-                    preserves_returns(trial))
+                    preserves_returns(trial) &&
+                    (!directional || color_error(precomputed, colors, trial) <=
+                                         color_error(precomputed, colors, output)))
                     test(colors, std::move(trial));
             }
         };
@@ -1170,7 +1174,18 @@ void refine_regular(const Image& source,
             compare_size(other, 4);
             if (match_color || large) compare_size(other, 8);
         };
-        if (mono) {
+        if (directional) {
+            // Reduce transfer across a luma step while allowing diffusion
+            // along it. Dampen lightness feedback at the receiving pixel
+            // independently of the color residual carried by the kernel.
+            for (bool reverse : {true, false}) {
+                for (bool opsin : {true, false}) {
+                    compare(1.f, {3, 1.4f, 512, 0.1f, opsin}, reverse);
+                    compare(1.f, {8, 0.8f, 128, 0.25f, opsin}, reverse);
+                    compare(1.f, {3, 1.4f, 512, 0.5f, opsin}, reverse);
+                }
+            }
+        } else if (mono) {
             for (float gain : {0.85f, 1.f}) {
                 for (float edge : {0.f, 64.f, 512.f})
                     compare(gain, {.luma_edge = edge});
@@ -1496,6 +1511,7 @@ void refine_regular(const Image& source,
         refine_patches(Patches::luma);
         refine_patches(Patches::color);
         refine_patches(Patches::nested);
+        refine_patches(Patches::directional);
         return;
     }
 

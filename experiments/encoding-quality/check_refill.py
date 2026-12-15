@@ -42,10 +42,14 @@ def check_aga(cli, folder):
     score, errors, regions, decoded = render(6)
     contrast = region_contrast(decoded)
     print("AGA 64", score, errors, regions, contrast)
-    if (score["s2"] < 88.26 or errors["edge_return"] > 0.46 or errors["dark_mae"] > 1.34
-            or errors["edge_mae"] > 2.77 or regions["digits"] > 2.18
+    # Before directional diffusion, return was 0.431 and digit error
+    # 2.142. Also check the faint vertical lines for contrast loss.
+    vertical = contrast["dark_vertical"]
+    if (score["s2"] < 88.3 or errors["edge_return"] > 0.42 or errors["dark_mae"] > 1.32
+            or errors["edge_mae"] > 2.76 or regions["digits"] > 2.13
+            or regions["checker"] > 2.45 or errors["loss"] > 1.1
             or contrast["dark_digits"]["correct_fraction"] < 0.963
-            or contrast["dark_vertical"]["correct_fraction"] < 0.888
+            or vertical["correct_fraction"] < 0.888 or vertical["decoded"] < 5.0
             or contrast["dark_checker"]["correct_fraction"] < 0.91):
         raise AssertionError("AGA diffusion lost stroke direction or edge detail")
 
