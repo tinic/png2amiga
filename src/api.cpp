@@ -1655,11 +1655,14 @@ static Result<PipelineResult> run_pipeline_core(const std::uint8_t* input_data,
         // Valid RGBI pixel art needs no quantization. For other images,
         // dither on the logical pixel grid before packing half-blocks.
         if (!exact) {
-            auto dr = dither::apply(*image, result.palette, {
+            const dither::Settings settings{
                 .method = parse_dither(options.dither),
                 .strength = options.dither_strength,
                 .error_clamp = options.error_clamp,
-            });
+            };
+            auto dr = dither::apply(*image, result.palette, settings);
+            if (amiga::is_tandy(mode) && !has_transparency)
+                palette_pairs::refine_tandy(*image, result.palette, dr, settings);
             result.indices = std::move(dr.indices);
             error = dr.total_error;
             for (std::size_t i = 0; i < count; ++i)

@@ -626,7 +626,7 @@ bool exchange_dots(const DotImage& input, dither::DitherResult& frame, const Dot
     return changed;
 }
 
-enum class StrokeGuard { none, direction, shadow_contrast };
+enum class StrokeGuard { none, direction, shadow_contrast, rgbi };
 
 // Compare two complete diffusion patterns on the same hardware palette.
 // Keep small groups of dots together, since their mean can reproduce a
@@ -669,7 +669,8 @@ bool select_patches(const dither::PrecomputedImage& image,
             const int after = sign * (lumas[other.indices[i]] - lumas[neighbor]);
             // On RGB333 a single channel step can turn a faint shadow
             // stroke into a bright dot even when the direction is right.
-            if (guard == StrokeGuard::shadow_contrast && std::max(a, b) < 32 * 10000 &&
+            if ((guard == StrokeGuard::rgbi ||
+                 (guard == StrokeGuard::shadow_contrast && std::max(a, b) < 32 * 10000)) &&
                 after > std::max(before, std::abs(a - b)))
                 return true;
             return (before > 0 && after <= 0) || (all_tones && before == 0 && after < 0);
@@ -678,6 +679,14 @@ bool select_patches(const dither::PrecomputedImage& image,
             for (auto col = x; col < right; ++col) {
                 const auto i = row * w + col;
                 if (other.indices[i] == frame.indices[i]) continue;
+                // Matching a patch mean can hide a wrong individual ink.
+                if (match_color && guard == StrokeGuard::rgbi) {
+                    auto distance = [&](std::uint8_t ink) {
+                        const auto diff = rgb[ink] - image.image_s[i];
+                        return std::abs(diff.r) + std::abs(diff.g) + std::abs(diff.b);
+                    };
+                    if (distance(other.indices[i]) > distance(frame.indices[i])) return true;
+                }
                 if ((col && loses_step(i, i - 1, col > x)) ||
                     (row && loses_step(i, i - w, row > y)) ||
                     (col + 1 < w && loses_step(i, i + 1, col + 1 < right)) ||
@@ -765,6 +774,24 @@ bool select_patches(const dither::PrecomputedImage& image,
         }
     }
     return changed;
+}
+
+// Check individual dots and small groups, then their combined effect on
+// the surrounding tile. The next trial starts from the latest accepted frame.
+template<class Consider>
+void compare_patches(const dither::PrecomputedImage& image,
+                     const std::vector<Color3f>& colors,
+                     const dither::DitherResult& current,
+                     const dither::DitherResult& phase,
+                     StrokeGuard guard,
+                     Consider&& consider) {
+    for (std::size_t side : {1u, 2u, 4u}) {
+        auto local = current;
+        if (!select_patches<true>(image, colors, local, phase, side, true, guard)) continue;
+        auto trial = current;
+        if (select_patches<true>(image, colors, trial, local, 8, true, guard))
+            consider(std::move(trial));
+    }
 }
 
 // On the flat side of a strong step, measure how much the next pixel
@@ -931,19 +958,9 @@ palette::CgaPalette refine_cga(const Image& source,
                     const auto phase =
                         diffuse(image, pal, settings, 0, chroma, false, gain, false, pick);
                     consider(phase);
-                    // Mix patterns only within one palette. Verify the
-                    // stroke direction at both the fine and 8x8 scales.
+                    // Mix patterns only within one palette.
                     if (chosen != variant) return;
-                    for (std::size_t side : {1u, 2u, 4u}) {
-                        auto local = output;
-                        if (!select_patches<true>(image, pal, local, phase, side, true,
-                                                  StrokeGuard::direction))
-                            continue;
-                        auto trial = output;
-                        if (select_patches<true>(image, pal, trial, local, 8, true,
-                                                 StrokeGuard::direction))
-                            consider(trial);
-                    }
+                    compare_patches(image, pal, output, phase, StrokeGuard::direction, consider);
                 };
                 compare({3, 1});
                 for (float feedback : {0.5f, 1.f})
@@ -958,6 +975,60 @@ palette::CgaPalette refine_cga(const Image& source,
                                                                       colors[output.indices[i]]);
     }
     return chosen;
+}
+
+// Keep the hardware palette and only mix patterns made with the requested
+// kernel. On RGBI, one extra dot can turn a faint stroke into a bright speck.
+void refine_tandy(const Image& source,
+                  const std::vector<Color3f>& colors,
+                  dither::DitherResult& output,
+                  const dither::Settings& settings) {
+    if (!regular_diffusion(settings)) return;
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), source.width(), source.height());
+    const float start = score_indexed(ref, colors, output.indices);
+    if (!(start < 100)) return;
+    float best = start;
+    dither::PrecomputedImage image;
+    image.build(source);
+    const auto limit = detail_error(image, colors, output);
+    const auto returns = edge_returns(image, colors, output);
+    const auto cast = neutral_cast(image, colors, output);
+    const auto rgb_limit = color_error(image, colors, output);
+    auto consider = [&](dither::DitherResult trial) {
+        const auto error = detail_error(image, colors, trial);
+        // Check both halves of the strong-edge error against the original.
+        if (!error.preserves(limit) || error.steps > limit.steps ||
+            error.edge_loss > limit.edge_loss ||
+            error.edge_mae - error.edge_loss > limit.edge_mae - limit.edge_loss ||
+            edge_returns(image, colors, trial) > returns ||
+            neutral_cast(image, colors, trial) > cast ||
+            color_error(image, colors, trial) > rgb_limit)
+            return;
+        const float score = score_indexed(ref, colors, trial.indices);
+        if (!(score > best + 0.001f)) return;
+        best = score;
+        output = std::move(trial);
+    };
+
+    for (bool reverse : {false, true}) {
+        for (bool opsin : {false, true}) {
+            for (float edge : {0.f, 128.f, 512.f}) {
+                const auto phase = diffuse(image, colors, settings, 0, 1, reverse, 1, false,
+                                           {3, 1.4f, edge, 0.5f, opsin});
+                // Check direction at both scales. If a group of changes
+                // spoils color or contrast, try its stricter subset too.
+                for (auto guard : {StrokeGuard::shadow_contrast, StrokeGuard::rgbi})
+                    compare_patches(image, colors, output, phase, guard, consider);
+            }
+        }
+    }
+    if (best > start) {
+        output.total_error = 0;
+        for (std::size_t i = 0; i < output.indices.size(); ++i)
+            output.total_error += color_space::perceptual_distance_sq(source.pixels()[i],
+                                                                      colors[output.indices[i]]);
+    }
 }
 
 void refine_two_inks(const Image& source,

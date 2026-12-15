@@ -97,6 +97,11 @@ palette::CgaPalette refine_cga(const Image& source,
                                palette::CgaPalette initial,
                                std::uint8_t background);
 
+void refine_tandy(const Image& source,
+                  const std::vector<Color3f>& colors,
+                  dither::DitherResult& output,
+                  const dither::Settings& settings);
+
 // CPC Plus Mode 2 has two independently programmable RGB444 inks.
 void refine_two_inks(const Image& source,
                      std::vector<Color3f>& colors,
