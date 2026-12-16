@@ -7581,3 +7581,248 @@ the 32- and 256-color comparisons in the text.
   where a winning frame worsened a flat flank. For HAM6/8,
   check both edges of the span still holding a changed channel
   and replay through the next SET or matching MODIFY.
+
+## 2026-12-15 · CGA composite hires, foreground and artifact patterns
+
+Start from 11fbb88f (encoder d586a1d8). The previous wrapper finished
+and both comparison snapshots are from completed releases. Reuse the
+320-wide HAM6 Strips follow-up with Atkinson and default swaps. From
+360bb4af to abe87528 fantasy.jpg rose 79.25 → 79.67 S2 and photo.jpg
+66.99 → 67.22. The Makena shootout contains no CGA rows.
+
+### Inspection and baseline
+
+CLI and API independently rank 15 foregrounds by comparing each source
+pixel to the means of 16 repeating patterns. They dither the four-pixel
+means then decode the entire row, including transitions between cells.
+Test the first three foregrounds through the final decoder and try
+changing a single four-bit pattern in context. Check strong steps, dark
+pairs and the color of each four-sample cycle against the same input.
+
+Found an export fault on baseline Asterix. The CLI chose RGBI 15 but
+its 16-bit C viewer wrote 0x00 to port 0x3D9. It uses the 320-mode
+palette and background packing, leaving zero in the foreground nibble.
+Mode 06 then displays black even when the preview has thousands of
+colors. Check the actual register and both framebuffer banks separately
+from preview quality.
+
+### Development trials
+
+- The first 16 FS pairs used the two card revisions on eight images.
+  Ranking by S2 alone after dithering each of the three leading
+  foregrounds improved nine, with one more change hidden at printed
+  precision. Reject it. Strong-edge error grew in five cases. Old-card
+  grungy gained 24.83 S2 but edge error rose 31.96 → 48.01, one-pixel
+  return 8.35 → 22.36 and four-pixel RGB error 22.92 → 32.90.
+  On the new card the 3×5 digit error grew 30.16 → 38.42.
+- With only the original foreground, sweep left to right changing
+  one four-bit pattern at a time. Try all 16 values and penalize
+  squared errors in RGB, luma and incident horizontal and vertical
+  luma steps. Compare a fully decoded sweep to the original by S2.
+  Twelve wins, four ties. Mean strong-edge error fell 48.26 → 37.74,
+  dark-pair error 16.49 → 10.03 and four-pixel color error
+  28.64 → 25.26. No increases in these three measures. Five increases
+  in 8×8 tone error, at worst +4.04. Try adding a tone penalty to
+  the local cost and limits on loss, excess, dark steps, return and
+  four-pixel color when comparing different foregrounds.
+- The CLI raw writer also treats composite as 320-mode 2bpp. At
+  640 pixels this implies 160 bytes per row instead of 80 and an
+  out-of-bounds write in the second bank. Established by inspection,
+  without running the unsafe baseline raw command. Use the existing
+  mode-aware bank packer for CLI and API and check the padded frame
+  against the hardware size.
+
+### Tone and polarity
+
+Compare two sweeps for each of the top three inks, keeping either
+sweep if eligible. Check decoded edge loss and excess separately,
+return on a flat flank, dark steps and cycle RGB. All limits come
+from the original decoded frame. The following development means
+include both cards and both unchanged ramps.
+
+| Local tone penalty | FS wins / 16 | ΔS2 | Strong MAE | Dark MAE | 4×4 tone | 8×8 tone |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original encoder | — | — | 48.26 | 16.49 | 13.47 | 9.38 |
+| None | 13 | 15.32 | 36.55 | 8.79 | 11.95 | 10.17 |
+| 0.5 × squared sum in 8×8 | 12 | 14.98 | 37.25 | 10.84 | 10.44 | 6.42 |
+| 0.25 × squared sum in 4×4 | 14 | 19.21 | 35.16 | 8.49 | 10.48 | 8.99 |
+
+- The smaller box follows a single color cycle across four lines.
+  Still five increases in 8×8 error. The screen with this cost on
+  all five kernels won 46/48, with mean S2 up 15.01. Mean loss,
+  excess and return fell and all 10 lettering charts improved in
+  all eight regions by mean absolute step error.
+- Do not ship that version. Inspecting the native images and
+  looking at polarity revealed that the revised card had completely
+  flattened the dark horizontal test on FS. The 10 charts averaged
+  just 12.9% correct direction there, down from 69.0%, even though
+  absolute error fell from 13.52 to 3.97. Dark checker correct pairs
+  fell from 35.4% to 2.1%. Many previous steps were just noise, but
+  a fully flat result cannot carry the line.
+- Also saw a pink center on the old-card space3. The four-pixel RGB
+  error fell 24.21 → 21.02, yet the error after removing each cycle's
+  neutral component grew 16.24 → 18.05. Test that measure as a
+  constraint on foreground changes. Try an explicit penalty for
+  merging or reversing a source step of at least four levels.
+
+### Retained search
+
+The shared mode 06 encoder keeps the original first-ranked foreground
+and diffusion as the fallback. Precompute source OKLab once for the
+15 gamut comparisons. Try the three best foregrounds with the requested
+kernel, strength and clamp. After each of two forward sweeps, decode
+the entire frame again. Require S2 to improve by more than 0.001 and
+all five original error limits above to hold. To change foreground also
+require no increase in the sum of absolute cycle RGB residuals after
+subtracting their mean across channels. All comparisons use the same
+black border and the selected card revision.
+
+- At pixel x the decoder depends on bits x−5 through x+6 and phase
+  x mod 4. Precompute the four outputs for each of 4,096 windows by
+  probing the actual decoder. Each proposed cell at x affects x−6
+  through x+8. Index the table from the seven surrounding nibbles
+  with the middle one replaced. In a separate local test against
+  complete scanlines, every sample in these spans agreed exactly,
+  including both borders. Used 128 pseudorandom 640-bit lines per
+  foreground for all 15 inks on each card.
+- Score in normalized sRGB with squared RGB error plus three times
+  squared luma error and twice squared error on each incident luma
+  step. Update the 4×4 sums after choosing the best of 16 patterns.
+  The original pattern wins ties. Add 0.06 for a step of at least
+  four source levels reproduced with less than half a level of
+  contrast in its original direction.
+- A first polarity trial with a larger 0.12 penalty in the shadows
+  and 0.04 elsewhere improved 14/16 (+18.20 S2), but old-card FS
+  dark checker error reached 12.47. With the retained penalty it is
+  9.71. The two-sided polarity and foreground checks recover the
+  cyan area in space3 and keep the dark horizontal from disappearing.
+  Old-card space3 holds foreground 11 and gains 6.26 S2. The other
+  colors can still drift. Neutral-subtracted error on that image is
+  19.34 versus 16.24 before. The guard governs foreground changes
+  only. Across all 48, this error fell 19.74 → 19.22 with 26 increases.
+- Enable only for the five regular diffusion kernels with positive
+  strength and clamp. Exclude transparency, palette constraints and
+  range matching. Both front ends use the same decoded OKLab error
+  for reporting. Previously the CLI calculated this against a
+  discarded two-color dither. The C viewer now writes the chosen
+  foreground to the low nibble of 0x3D9. Keep the raw format at
+  16,384 bytes with no palette or register byte appended.
+
+### Measured native quality
+
+[48 paired renders](composite-detail.csv) on Apple Clang Release
+against 11fbb88f. Prepare one 640×200 RGB PNG per source and use
+the identical file with default tuning for each named kernel. The
+CLI performs no further resize. For asterix, grungy, fantasy, shooter
+and chuck29 take a native center crop. For space3 and ramps double
+columns. Use Pillow Lanczos to fit photo, makena and maui to the
+whole frame. Tile detail_fixture.fixture() twice down and three
+across, retaining the upper left 640×200 as digits. Invert display
+scaling with details.native. Recomputed each metric from the saved
+PNGs. Cycle RGB is absolute channel error after averaging four
+horizontal bytes per channel. The two ramps ties are pixel-identical.
+Retained the inputs and native previews locally in the ignored build
+directory for 11fbb88f-composite.
+
+| Kernel | Higher S2 | Ties | Mean ΔS2 | Median ΔS2 |
+| --- | ---: | ---: | ---: | ---: |
+| Floyd–Steinberg | 14 | 2 | 18.79 | 9.23 |
+| Atkinson | 8 | 0 | 11.39 | 7.50 |
+| Sierra Lite | 8 | 0 | 9.41 | 8.28 |
+| Jarvis | 8 | 0 | 9.23 | 7.41 |
+| Stucki | 8 | 0 | 10.91 | 7.29 |
+| All | 46 | 2 | 13.09 | 7.51 |
+
+- Mean S2 rose −63.24 → −50.16. The large gain of 125.36 on
+  revised-card grungy skews the mean. The 16 full frames alone
+  gained 10.76, including the ties. Both cards won 23/24. Four
+  foreground changes survived, including revised-card FS Asterix
+  from RGBI 14 to 7 with S2 −48.53 → −34.78.
+- Mean per-image strong-edge error fell 43.69 → 30.16, loss
+  35.96 → 25.86, excess 7.73 → 4.30 and one-pixel return
+  10.58 → 5.61. Dark-pair error fell 17.37 → 9.43 across 46
+  images with such pairs. Cycle RGB fell 28.36 → 24.44.
+  None of these errors increased. Three increases in 4×4 tone
+  and 17 in 8×8 tone despite lower means. Worst 8×8 increase
+  was 3.61 on revised-card Stucki shooter.
+- On the first 224×144 of the ten digit charts, mean step error
+  fell in every region in every case. Correct direction on steps
+  of at least four levels improved on digits 36.6% → 44.8%, dark
+  digits 43.8% → 55.2%, horizontal hairlines 55.7% → 73.1%,
+  dark horizontals 69.0% → 98.9%, verticals 29.8% → 40.2%
+  and dark verticals 41.2% → 46.7%. Some lines remain too bright.
+  The eight-level horizontal in shadow averages 21.13 levels,
+  up from 18.80. The dark checker still has very little signed
+  contrast. Fewer reversed pairs (34.9% → 29.7%) but more flat
+  ones (29.7% → 36.6%) left correct direction down 35.4% → 33.7%.
+  Small glyphs remain difficult to read on this hardware.
+- Average child CPU seconds including CLI startup rose from 0.35
+  to 1.54, with concurrent compilation and tests. Different
+  sessions for baseline and candidate. This measures native cost
+  only. Reuse all Makena shootout statistics. Verified the 35-row
+  descending S2 order, all 13 png2amiga rows and both 32/256-color
+  narrative comparisons against the cached scores. No affected rows.
+
+### Verification and release scope
+
+- Native CLI and API used CMake's Apple Clang Release commands
+  for the changed translation units and the previous Release
+  build's unchanged objects. Stopped a redundant clean build
+  under heavy load. Used the generated CTest commands with the
+  two executable paths substituted. All 16 analytical tests
+  and 26 focused CTests passed. No changes to shared mode
+  dispatch. All 135 survey.py cases matched on a 96×48 native
+  Asterix center crop. After changing only the composite search
+  for polarity and chroma, reran its survey comparison and four
+  CTests including the expanded regression. All passed.
+- Export replay uses the actual C viewer mode and foreground
+  writes, checks raw bytes against both CLI and API viewers and
+  API frame data, and separately unpacks the two 8 KiB banks
+  MSB first. The project NTSC decoder then reproduced every
+  pixel of both previews. This verifies the export with the
+  simulator, without testing a physical card. Covered FS digits
+  on both cards, old FS space3 and revised FS Asterix in CTest,
+  old Sierra Lite shooter and revised Atkinson Asterix at 0.60
+  strength and 0.13 clamp separately. Rejected a 641×200
+  unscaled raw export cleanly. Other quality rows use decoded
+  previews. Controls replayed CGA 320, GBA, regular Amiga mono,
+  AGA 64 and 256, Sliced OCS, AGA and EHB, plain and Sliced
+  HAM6/8, and Lores four-plane, EHB and HAM6 Strips.
+- Thirteen CLI previews matched baseline byte for byte. Both
+  cards with none, Bayer 4×4, opt-checker, Riemersma, zero
+  strength and zero clamp, plus old-card range matching. The
+  first twelve also matched the API natively. CGA 320 and 640
+  raw controls with dithering off matched the previous files.
+- Checked JS syntax and exercised the new two-card WASM smoke
+  on the previously released SIMD and scalar builds. Both passed.
+  Compiled cga_composite.cpp with both Emscripten configurations.
+  Unlinked LTO object growth of 61,068 and 62,952 bytes excludes
+  the removal of duplicate API code. The wrapper measures the
+  linked bundles, builds the site, runs smoke and manifest checks,
+  publishes and refreshes the local snapshots after handoff.
+- Verified current 11fbb88f and previous 06192725 manifests and
+  full asset hashes offline. Loopback requests to ports 4173 and
+  4174 failed, the approval request failed and the browser host
+  was unavailable. Live checks after the next build remain open.
+
+### Next experiments
+
+- Return to regular AGA 64–256 and two inks. Compare protecting
+  weak step direction only where a 3×3 neighborhood has at least
+  two parallel strokes versus applying it everywhere. Include the
+  actual signed mean response to the dark checker as well as MAE.
+  On Sliced and Strips, score direction using the rendered colors
+  on each side of a palette change. For HAM6/8 check the spans of
+  held components, including the boundary at the next overwrite.
+- For composite, penalize excess on weak horizontal strokes with
+  flat neighbors. Try exchanging two consecutive nibbles on the
+  same row with the 8×8 sum fixed, measuring the dark checker
+  and revised-card shooter. Compare a second candidate with
+  chroma protection even on the same ink. Cache source gradients
+  before enumerating patterns to reduce the inner-loop cost.
+- Next non-Amiga rotation from inspection of msx.cpp. SCREEN 8
+  uses direct GGGRRRBB with blue levels 0, 2, 4 and 7. It skips
+  the palette search used by SCREEN 5–7. Try diffusing blue
+  relative to its two actual bracketing levels while separately
+  correcting luma. Replay the byte stream with that uneven grid
+  and test blue shadows, neutral lettering and ramps.

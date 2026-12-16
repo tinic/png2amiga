@@ -16,6 +16,7 @@
 #include "cga_composite.hpp"
 
 #include "color_space.hpp"
+#include "palette_pairs.hpp"
 
 #include <algorithm>
 #include <array>
@@ -285,6 +286,298 @@ void decode_line(std::span<const std::uint8_t> in,
     for (std::size_t x = blocks * 4; x < w; ++x) {
         out[x] = color_space::srgb_u8_to_linear(128, 128, 128);
     }
+}
+
+namespace {
+Color3f pattern_mean(std::uint8_t fg, unsigned pattern, const Context& ctx, unsigned count = 4) {
+    std::array<std::uint8_t, 64> row;
+    std::array<Color3f, 64> decoded;
+    for (std::size_t i = 0; i < row.size(); ++i)
+        row[i] = pattern & (8u >> (i % 4)) ? fg : 0;
+    decode_line(row, decoded, ctx);
+    Color3f sum{};
+    for (unsigned k = 0; k < count; ++k)
+        sum += decoded[28 + k];
+    return sum * (1.f / static_cast<float>(count));
+}
+
+HiresFrame render(const Image& cells, std::span<const std::uint8_t> patterns,
+                  std::uint8_t fg, const Context& ctx) {
+    const auto w = cells.width() * 4, h = cells.height();
+    HiresFrame frame{fg, std::vector<std::uint8_t>(w * h), Image(w, h)};
+    std::vector<std::uint8_t> row(w);
+    for (std::size_t y = 0; y < h; ++y) {
+        for (std::size_t x = 0; x < w; ++x) {
+            const bool bit = patterns[(y * w + x) / 4] & (8u >> (x % 4));
+            frame.indices[y * w + x] = bit;
+            row[x] = bit ? fg : 0;
+        }
+        decode_line(row, frame.rendered.row(y), ctx);
+    }
+    return frame;
+}
+
+// With mode 06's fixed foreground the decoder at pixel x is a function
+// of the twelve bits x-5..x+6 and the chroma phase x%4. Probe all four
+// phases, with each window shifted to put its sixth bit at that phase.
+using Samples = std::vector<std::array<Color3f, 4>>;
+Samples samples(std::uint8_t fg, const Context& ctx) {
+    Samples table(4096);
+    std::array<std::uint8_t, 68> row{};
+    std::array<Color3f, 68> decoded;
+    for (unsigned bits = 0; bits < table.size(); ++bits) {
+        for (unsigned phase = 0; phase < 4; ++phase)
+            for (unsigned k = 0; k < 12; ++k)
+                row[17 * phase + 3 + k] = bits & (2048u >> k) ? fg : 0;
+        decode_line(row, decoded, ctx);
+        for (unsigned phase = 0; phase < 4; ++phase)
+            table[bits][phase] = color_space::linear_to_srgb(decoded[17 * phase + 8]);
+    }
+    return table;
+}
+
+// S2 alone can prefer a different foreground with brighter fringes
+// or lost fine strokes. Check decoded byte gradients on both axes
+// and the sRGB mean of each four-pixel carrier cycle.
+struct Errors {
+    std::int64_t loss{}, excess{}, dark{}, ringing{}, color{}, chroma{};
+
+    bool preserves(const Errors& limit) const {
+        return loss <= limit.loss && excess <= limit.excess && dark <= limit.dark &&
+               ringing <= limit.ringing && color <= limit.color;
+    }
+};
+
+Errors errors(const Image& target, const Image& rendered) {
+    const auto w = target.width(), n = target.pixels().size();
+    auto bytes = [](Color3f rgb) {
+        return std::array{static_cast<int>(rgb.r * 255 + 0.5f),
+                          static_cast<int>(rgb.g * 255 + 0.5f),
+                          static_cast<int>(rgb.b * 255 + 0.5f)};
+    };
+    auto luma = [](auto c) { return 2126 * c[0] + 7152 * c[1] + 722 * c[2]; };
+    Errors result;
+    std::vector<int> level(n), residual(n);
+    for (std::size_t i = 0; i < n; i += 4) {
+        std::array<int, 3> sum{};
+        for (auto j = i; j < i + 4; ++j) {
+            const auto a = bytes(target.pixels()[j]);
+            const auto b = bytes(color_space::linear_to_srgb(rendered.pixels()[j]));
+            for (unsigned c = 0; c < 3; ++c) sum[c] += b[c] - a[c];
+            level[j] = luma(a);
+            residual[j] = luma(b) - level[j];
+        }
+        const int total = sum[0] + sum[1] + sum[2];
+        for (int c : sum) {
+            result.color += std::abs(c);
+            result.chroma += std::abs(3 * c - total);
+        }
+    }
+    for (std::size_t i = 0; i < n; ++i) {
+        auto pair = [&](std::size_t stride, bool before, bool after) {
+            const auto j = i + stride;
+            const int step = level[j] - level[i];
+            const int delta = residual[j] - residual[i];
+            if (std::max(level[i], level[j]) < 32 * 10000) result.dark += std::abs(delta);
+            if (std::abs(step) < 20 * 10000) return;
+            const int sign = step > 0 ? 1 : -1;
+            result.loss += std::max(0, -sign * delta);
+            result.excess += std::max(0, sign * delta);
+            auto flank = [&](std::size_t a, std::size_t b) {
+                if (std::abs(level[b] - level[a]) <= 2 * 10000)
+                    result.ringing += std::max(0, sign * (residual[a] - residual[b]));
+            };
+            if (before) flank(i - stride, i);
+            if (after) flank(j, j + stride);
+        };
+        if (i % w + 1 < w) pair(1, i % w > 0, i % w + 2 < w);
+        if (i + w < n) pair(w, i >= w, i + 2 * w < n);
+    }
+    return result;
+}
+
+// A changed cell starting at x affects decoded samples x-6..x+8.
+// Score the complete span, including both neighboring cells and
+// the steps crossing its ends. Use zero bits past the black border.
+void refine_cells(const Image& target, const Image& decoded, const Samples& table,
+                  std::vector<std::uint8_t>& patterns) {
+    const int w = static_cast<int>(target.width());
+    const auto cols = target.width() / 4;
+    auto luma = [](Color3f c) { return 0.2126f * c.r + 0.7152f * c.g + 0.0722f * c.b; };
+    // A 4x4 box covers one carrier cycle on four adjacent scanlines.
+    // Keep its signed error so opposite shifts inside it cancel.
+    std::vector<float> error(target.pixels().size()), source(error.size());
+    std::vector<float> tone(cols * (target.height() / 4));
+    for (std::size_t y = 0; y < target.height(); ++y) {
+        for (std::size_t x = 0; x < target.width(); ++x) {
+            const auto i = y * target.width() + x;
+            source[i] = luma(target[x, y]);
+            error[i] = luma(color_space::linear_to_srgb(decoded[x, y]) - target[x, y]);
+            tone[y / 4 * cols + x / 4] += error[i];
+        }
+    }
+    auto sq = [](float v) { return v * v; };
+    // Merging both sides of a weak stroke into black can lower
+    // squared error. Penalize a missing or reversed step (less
+    // than half a luma level in the intended direction).
+    auto step = [&](std::size_t i, std::size_t j, float delta) {
+        const float contrast = source[i] - source[j];
+        const float decoded_step = contrast + delta;
+        const bool lost = std::abs(contrast) >= 4.f / 255 &&
+                          (contrast > 0 ? decoded_step : -decoded_step) < 0.5f / 255;
+        return 2 * sq(delta) + (lost ? 0.06f : 0.f);
+    };
+    for (std::size_t y = 0; y < target.height(); ++y) {
+        auto row = target.row(y);
+        auto boxes = std::span(tone).subspan(y / 4 * cols, cols);
+        for (int x = 0; x < w; x += 4) {
+            // Seven nibbles, from x-12 (bit 27) to x+15 (bit 0).
+            unsigned window = 0;
+            for (int j = x - 12; j <= x + 12; j += 4) {
+                window <<= 4;
+                if (j >= 0 && j < w && j != x)
+                    window |= patterns[y * cols + static_cast<std::size_t>(j / 4)];
+            }
+            const int first = std::max(0, x - 6), end = std::min(w, x + 9);
+            auto pixel = [&](unsigned bits, int j) {
+                return table[(bits >> (9 + x - j)) & 4095][static_cast<unsigned>(j) % 4];
+            };
+            auto& cell = patterns[y * cols + static_cast<std::size_t>(x / 4)];
+            float best = std::numeric_limits<float>::max();
+            const auto original = cell;
+            // Try the original first so it wins ties.
+            for (unsigned p = 0; p < 16; ++p) {
+                const unsigned bits = window | ((original ^ p) << 12);
+                float cost = 0, prev = 0, shift = 0;
+                for (int j = first; j < end; ++j) {
+                    const auto col = static_cast<std::size_t>(j);
+                    const auto i = y * target.width() + col;
+                    const auto d = pixel(bits, j) - row[col];
+                    const float e = luma(d);
+                    cost += sq(d.r) + sq(d.g) + sq(d.b) + 3 * sq(e);
+                    if (j) cost += step(i, i - 1, e - (j == first ? error[i - 1] : prev));
+                    if (j + 1 == end && end < w) cost += step(i, i + 1, e - error[i + 1]);
+                    if (y) cost += step(i, i - target.width(), e - error[i - target.width()]);
+                    if (y + 1 < target.height()) cost += step(i, i + target.width(), e - error[i + target.width()]);
+                    shift += e - error[i];
+                    if (j % 4 == 3 || j + 1 == end) {
+                        cost += 0.25f * sq(boxes[col / 4] + shift);
+                        shift = 0;
+                    }
+                    prev = e;
+                }
+                if (cost < best) {
+                    best = cost;
+                    cell = static_cast<std::uint8_t>(original ^ p);
+                }
+            }
+            const auto bits = window | (static_cast<unsigned>(cell) << 12);
+            for (int j = first; j < end; ++j) {
+                const auto col = static_cast<std::size_t>(j);
+                const auto i = y * target.width() + col;
+                const float next = luma(pixel(bits, j) - row[col]);
+                boxes[col / 4] += next - error[i];
+                error[i] = next;
+            }
+        }
+    }
+}
+}  // namespace
+
+Foregrounds rank_foregrounds(const Image& source, const Context& ctx) {
+    std::vector<color_space::OKLab> pixels;
+    pixels.reserve(source.pixels().size());
+    for (auto pixel : source.pixels())
+        pixels.push_back(color_space::linear_to_oklab(pixel));
+    std::array<std::pair<float, std::uint8_t>, 15> costs;
+    for (std::uint8_t fg = 1; fg <= 15; ++fg) {
+        std::array<color_space::OKLab, 16> gamut;
+        for (unsigned p = 0; p < gamut.size(); ++p)
+            gamut[p] = color_space::linear_to_oklab(pattern_mean(fg, p, ctx));
+        float total = 0;
+        for (auto pixel : pixels) {
+            float best = std::numeric_limits<float>::max();
+            for (auto c : gamut) {
+                const float l = pixel.L - c.L, a = pixel.a - c.a, b = pixel.b - c.b;
+                best = std::min(best, l * l + a * a + b * b);
+            }
+            total += best;
+        }
+        costs[fg - 1] = {total, fg};
+    }
+    std::sort(costs.begin(), costs.end());
+    return {costs[0].second, costs[1].second, costs[2].second};
+}
+
+std::vector<Color3f> anchors(std::uint8_t fg, const Context& ctx) {
+    return {pattern_mean(fg, 0, ctx, 8), pattern_mean(fg, 15, ctx, 8)};
+}
+
+float decoded_error(const Image& source, const Image& rendered) {
+    float total = 0;
+    for (std::size_t i = 0; i < source.pixels().size(); ++i) {
+        const auto a = color_space::linear_to_oklab(source.pixels()[i]);
+        const auto b = color_space::linear_to_oklab(rendered.pixels()[i]);
+        const float dl = a.L - b.L, da = a.a - b.a, db = a.b - b.b;
+        total += dl * dl + da * da + db * db;
+    }
+    return total;
+}
+
+HiresFrame encode_hires(const Image& source, const Context& ctx,
+                        const dither::Settings& settings, Foregrounds choices, bool refine) {
+    const auto w = source.width(), h = source.height();
+    Image cells(w / 4, h);
+    for (std::size_t i = 0; i < cells.pixels().size(); ++i) {
+        Color3f sum{};
+        for (auto pixel : source.pixels().subspan(i * 4, 4))
+            sum += pixel;
+        cells.pixels()[i] = sum * 0.25f;
+    }
+    auto diffuse = [&](std::uint8_t fg) {
+        std::array<Color3f, 16> palette;
+        for (unsigned p = 0; p < palette.size(); ++p)
+            palette[p] = pattern_mean(fg, p, ctx);
+        return dither::apply(cells, palette, settings).indices;
+    };
+    const auto fg = choices.front();
+    auto patterns = diffuse(fg);
+    auto frame = render(cells, patterns, fg, ctx);
+    if (!refine || !palette_pairs::regular_diffusion(settings)) return frame;
+    auto best = frame;
+    ssimulacra2::PrecomputedSource ref;
+    ref.prepare(source.pixels(), w, h);
+    float score = ssimulacra2::compute(ref, best.rendered.pixels());
+    if (!(score < 100)) return best;
+    Image target(w, h);
+    std::transform(source.pixels().begin(), source.pixels().end(), target.pixels().begin(),
+                   [](Color3f c) { return color_space::linear_to_srgb(c); });
+    // All trials start from the requested kernel and must preserve
+    // the original foreground's decoded contrast and cycle color.
+    const auto limit = errors(target, best.rendered);
+    for (auto ink : choices) {
+        if (ink != fg) {
+            patterns = diffuse(ink);
+            frame = render(cells, patterns, ink, ctx);
+        }
+        const auto table = samples(ink, ctx);
+        for (int sweep = 0; sweep < 2; ++sweep) {
+            refine_cells(target, frame.rendered, table, patterns);
+            frame = render(cells, patterns, ink, ctx);
+            const auto err = errors(target, frame.rendered);
+            if (!err.preserves(limit)) continue;
+            // A foreground change can trade a blue highlight for a
+            // pink one while improving brightness. Check cycle RGB
+            // after removing the neutral component of its residual.
+            if (ink != fg && err.chroma > limit.chroma) continue;
+            const auto s = ssimulacra2::compute(ref, frame.rendered.pixels());
+            if (s > score + 0.001f) {
+                best = frame;
+                score = s;
+            }
+        }
+    }
+    return best;
 }
 
 // Per-cell pattern-dither encoder.

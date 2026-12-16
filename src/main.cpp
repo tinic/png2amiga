@@ -3626,34 +3626,8 @@ void save_raw_cga(std::string_view path,
         return;
     }
 
-    bool is_mono = (mode == amiga::Mode::cga_640);
-    auto row_bytes = width / (is_mono ? 8 : 4);
-
-    std::vector<std::uint8_t> buf(16384, 0);
-
-    for (std::size_t y = 0; y < height; ++y) {
-        std::size_t bank_base = (y & 1) ? 0x2000u : 0x0000u;
-        auto row_offset = bank_base + (y >> 1) * row_bytes;
-        for (std::size_t bx = 0; bx < row_bytes; ++bx) {
-            std::uint8_t byte = 0;
-            if (is_mono) {
-                // 8 pixels per byte, MSB first.
-                for (std::size_t p = 0; p < 8; ++p) {
-                    auto x = bx * 8 + p;
-                    auto idx = indices[y * width + x];
-                    byte = static_cast<std::uint8_t>((byte << 1) | (idx != 0 ? 1 : 0));
-                }
-            } else {
-                // 4 pixels per byte, 2bpp MSB first.
-                for (std::size_t p = 0; p < 4; ++p) {
-                    auto x = bx * 4 + p;
-                    auto idx = indices[y * width + x] & 0x3;
-                    byte = static_cast<std::uint8_t>((byte << 2) | idx);
-                }
-            }
-            buf[row_offset + bx] = byte;
-        }
-    }
+    const bool is_mono = mode == amiga::Mode::cga_640 || amiga::is_composite(mode);
+    const auto buf = cheader_dos_c::pack_cga_banked(indices, width, height, mode);
     file.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size()));
 
     cli_status("Raw:      {} ({} bytes, CGA {})",
@@ -7132,6 +7106,11 @@ int run_main(int argc, char* argv[]) {
         }
     }
 
+    if (amiga::is_composite(config->mode) &&
+        (target_w > params.screen_width || target_h > params.screen_height)) {
+        std::println(stderr, "CGA composite requires a frame no larger than 640x200");
+        return exit_code::usage;
+    }
     if (amiga::is_cga_pixels(config->mode)) { target_w = 160; target_h = params.screen_height; }
 
     // nibnib has no screen: by default the output is the input's size.
@@ -10499,84 +10478,13 @@ int run_main(int argc, char* argv[]) {
     bool emit_auto_palette_status = plain_best_done;
 
     if (!plain_best_done) {
+        cga_composite::Foregrounds foregrounds{};
         // CGA: build the fixed 4- or 2-color palette (auto-select variant if asked).
         if ((amiga::is_cga(config->mode) || amiga::is_tandy(config->mode)) && !user_pal_std) {
             if (config->mode == amiga::Mode::cga_composite_hires) {
-                // Real CGA mode 06: 1bpp framebuffer, bg fixed at black,
-                // fg selectable from RGBI 0..15. Pick the FG whose
-                // 16-pattern artifact gamut best covers the source.
-                cga_composite::Params cp;
-                cp.new_cga = config->cga_composite_new_cga;
-                cp.cgamode = 0x1A;  // 0x3D8 for mode 06: hires + graphics + enable, burst on
-                auto cga_ctx = cga_composite::make_context(cp);
-                constexpr std::uint8_t kBg = 0;
-                auto w = image->width(), h = image->height();
-
-                std::uint8_t best_fg = 15;
-                float best_cost = std::numeric_limits<float>::max();
-                constexpr std::size_t kProbeW = 64;
-                constexpr std::size_t kCentre = 28;
-                std::vector<std::uint8_t> probe(kProbeW);
-                std::vector<Color3f>      dec(kProbeW);
-                for (std::uint8_t fg = 1; fg <= 15; ++fg) {
-                    std::array<color_space::OKLab, 16> gam_lab;
-                    for (int pat = 0; pat < 16; ++pat) {
-                        std::array<std::uint8_t, 4> p4 = {
-                            static_cast<std::uint8_t>((pat & 8) ? fg : kBg),
-                            static_cast<std::uint8_t>((pat & 4) ? fg : kBg),
-                            static_cast<std::uint8_t>((pat & 2) ? fg : kBg),
-                            static_cast<std::uint8_t>((pat & 1) ? fg : kBg),
-                        };
-                        for (std::size_t i = 0; i < kProbeW; ++i) probe[i] = p4[i & 3];
-                        cga_composite::decode_line(probe, std::span<Color3f>(dec), cga_ctx);
-                        float r = 0, g = 0, b = 0;
-                        for (std::size_t k = kCentre; k < kCentre + 4; ++k) {
-                            r += dec[k].r; g += dec[k].g; b += dec[k].b;
-                        }
-                        gam_lab[static_cast<std::size_t>(pat)] =
-                            color_space::linear_to_oklab(
-                                Color3f{r * 0.25f, g * 0.25f, b * 0.25f});
-                    }
-                    float cost = 0.0f;
-                    for (std::size_t i = 0; i < w * h; ++i) {
-                        auto sl = color_space::linear_to_oklab(image->pixels()[i]);
-                        float bd = std::numeric_limits<float>::max();
-                        for (auto& gl : gam_lab) {
-                            float dL = sl.L - gl.L;
-                            float da = sl.a - gl.a;
-                            float db = sl.b - gl.b;
-                            float d = dL * dL + da * da + db * db;
-                            if (d < bd) bd = d;
-                        }
-                        cost += bd;
-                    }
-                    if (cost < best_cost) {
-                        best_cost = cost;
-                        best_fg = fg;
-                    }
-                }
-
-                // Decode the solid (bg, fg) anchor colours for the
-                // 2-entry palette we hand downstream.
-                auto solid_decoded = [&](std::uint8_t v) {
-                    std::fill(probe.begin(), probe.end(), v);
-                    cga_composite::decode_line(probe, std::span<Color3f>(dec), cga_ctx);
-                    float r = 0, g = 0, b = 0;
-                    for (std::size_t k = kCentre; k < kCentre + 8; ++k) {
-                        r += dec[k].r; g += dec[k].g; b += dec[k].b;
-                    }
-                    return Color3f{r * 0.125f, g * 0.125f, b * 0.125f};
-                };
-                pal.colors = {solid_decoded(kBg), solid_decoded(best_fg)};
-                cli_status("Palette:  CGA composite hires (mode 06, fg=RGBI{}, {} CGA), 2 colors",
-                           static_cast<int>(best_fg),
-                           config->cga_composite_new_cga ? "new" : "old");
-                cli_dump_palette(std::span<const Color3f>(pal.colors), *config);
-                // Stash FG in cga_palette (low nibble used as ctrl2 low
-                // nibble for the DOS viewer). 0x3D9 bits 0-3 = fg in
-                // mode 6, bits 4/5 ignored — so high nibble doesn't
-                // matter. Re-use cga_palette as the carrier slot.
-                config->cga_palette = best_fg & 0xF;
+                const auto ctx = cga_composite::make_context({config->cga_composite_new_cga, 0x1A});
+                foregrounds = cga_composite::rank_foregrounds(*image, ctx);
+                pal.colors = cga_composite::anchors(foregrounds.front(), ctx);
                 config->cga_bg = 0;
             } else if (config->mode == amiga::Mode::cga_320) {
                 const auto bg = static_cast<std::uint8_t>(config->cga_bg);
@@ -10828,9 +10736,29 @@ int run_main(int argc, char* argv[]) {
         // case the --best delegation populated it but we still ran the
         // inline body (shouldn't happen, but be defensive).
         dither_result = {};
-        // Build candidate palette: skip reserved slots (and slot 0 if
-        // transparency, the legacy "color 0 = transparent" rule).
-        if (reserve_count_std > 0 || has_transparency) {
+        if (amiga::is_composite(config->mode)) {
+            // Dither four-sample cells directly. The two anchor colors
+            // alone cannot represent the artifact gamut.
+            const auto ctx = cga_composite::make_context({config->cga_composite_new_cga, 0x1A});
+            const bool refine = !user_pal_std && !config->match_range && !has_transparency &&
+                                !config->tile && !reserve_count_std && pf2_locks.empty() &&
+                                pf2_pins.empty();
+            if (user_pal_std)
+                foregrounds.front() = static_cast<std::uint8_t>(config->cga_palette & 15);
+            auto frame = cga_composite::encode_hires(*image, ctx, dith, foregrounds, refine);
+            dither_result.indices = std::move(frame.indices);
+            config->cga_palette = frame.fg;
+            preview = std::move(frame.rendered);
+            if (!user_pal_std) {
+                pal.colors = cga_composite::anchors(frame.fg, ctx);
+                pal_span = pal.colors;
+                cli_status("Palette:  CGA composite hires (mode 06, fg=RGBI{}, {} CGA), 2 colors",
+                           static_cast<int>(frame.fg),
+                           config->cga_composite_new_cga ? "new" : "old");
+                cli_dump_palette(pal_span, *config);
+            }
+        } else if (reserve_count_std > 0 || has_transparency) {
+            // Exclude reserved slots and any transparent slot zero.
             std::vector<Color3f> cand_pal;
             std::vector<std::uint8_t> cand_to_full;
             cand_pal.reserve(pal_size);
@@ -10905,79 +10833,6 @@ int run_main(int argc, char* argv[]) {
             pal_span = std::span<const Color3f>(pal.colors);
         }
 
-        // CGA composite hires (mode 06): cell-pattern dither against the
-        // 16 reachable 4-pixel patterns of {bg, fg}. Full chroma sample
-        // rate (no clock-divisor doubling), 1bpp output.
-        if (config->mode == amiga::Mode::cga_composite_hires) {
-            cga_composite::Params cp;
-            cp.new_cga = config->cga_composite_new_cga;
-            cp.cgamode = 0x1A;  // mode 06: hires + graphics + enable, burst on
-            auto cga_ctx = cga_composite::make_context(cp);
-            constexpr std::uint8_t kBg = 0;
-            std::uint8_t best_fg = static_cast<std::uint8_t>(config->cga_palette & 0xF);
-
-            struct CellPattern { std::array<std::uint8_t, 4> px; };
-            std::vector<Color3f>     cell_pal_means(16);
-            std::vector<CellPattern> cell_patterns(16);
-            {
-                constexpr std::size_t kProbeW = 64;
-                constexpr std::size_t kCentre = 28;
-                std::vector<std::uint8_t> probe(kProbeW);
-                std::vector<Color3f>      dec(kProbeW);
-                for (int pat = 0; pat < 16; ++pat) {
-                    std::array<std::uint8_t, 4> p4 = {
-                        static_cast<std::uint8_t>((pat & 8) ? best_fg : kBg),
-                        static_cast<std::uint8_t>((pat & 4) ? best_fg : kBg),
-                        static_cast<std::uint8_t>((pat & 2) ? best_fg : kBg),
-                        static_cast<std::uint8_t>((pat & 1) ? best_fg : kBg),
-                    };
-                    for (std::size_t i = 0; i < kProbeW; ++i) probe[i] = p4[i & 3];
-                    cga_composite::decode_line(probe, std::span<Color3f>(dec), cga_ctx);
-                    float r = 0, g = 0, b = 0;
-                    for (std::size_t k = kCentre; k < kCentre + 4; ++k) {
-                        r += dec[k].r; g += dec[k].g; b += dec[k].b;
-                    }
-                    cell_pal_means[static_cast<std::size_t>(pat)] =
-                        Color3f{r * 0.25f, g * 0.25f, b * 0.25f};
-                    cell_patterns[static_cast<std::size_t>(pat)] = {{
-                        static_cast<std::uint8_t>((pat & 8) ? 1u : 0u),
-                        static_cast<std::uint8_t>((pat & 4) ? 1u : 0u),
-                        static_cast<std::uint8_t>((pat & 2) ? 1u : 0u),
-                        static_cast<std::uint8_t>((pat & 1) ? 1u : 0u),
-                    }};
-                }
-            }
-
-            auto w = image->width(), h = image->height();
-            std::size_t cw = w / 4;
-            Image cell_image(cw, h);
-            for (std::size_t y = 0; y < h; ++y) {
-                for (std::size_t cx = 0; cx < cw; ++cx) {
-                    std::size_t x = cx * 4;
-                    float sr = 0, sg = 0, sb = 0;
-                    for (std::size_t i = 0; i < 4; ++i) {
-                        sr += image->pixels()[y * w + x + i].r;
-                        sg += image->pixels()[y * w + x + i].g;
-                        sb += image->pixels()[y * w + x + i].b;
-                    }
-                    cell_image[cx, y] = Color3f{sr * 0.25f, sg * 0.25f, sb * 0.25f};
-                }
-            }
-            auto cell_dither = dither::apply(
-                cell_image, std::span<const Color3f>(cell_pal_means), dith);
-
-            dither_result.indices.assign(w * h, 0);
-            for (std::size_t y = 0; y < h; ++y) {
-                for (std::size_t cx = 0; cx < cw; ++cx) {
-                    auto pat_idx = cell_dither.indices[y * cw + cx];
-                    const auto& pat = cell_patterns[pat_idx].px;
-                    std::size_t x = cx * 4;
-                    for (std::size_t i = 0; i < 4; ++i)
-                        dither_result.indices[y * w + x + i] = pat[i];
-                }
-            }
-        }
-
         // Apply pin-index swaps (post-quantization, post-dither). Use the
         // PF2-base-translated pins under --dpf — the encoder operates on
         // the 8-entry PF2 palette; CLUT-layout indices (CLUT 9..15 / 8/0)
@@ -11014,30 +10869,24 @@ int run_main(int argc, char* argv[]) {
 
         // Render preview before any DPF expansion (combined indices read from
         // the expanded planes would be non-contiguous).
-        preview = pipeline::render_plain_preview(*planes, used_palette, config->mode, chipset);
-        if (!preview) {
-            std::println(stderr, "Render error: {}", preview.error().message);
-            return 1;
-        }
-        // CGA composite hires preview: plain decode_line (mode 06 runs
-        // at full chroma rate, no clock-divisor doubling).
-        if (config->mode == amiga::Mode::cga_composite_hires &&
-            !dither_result.indices.empty()) {
-            cga_composite::Params cp;
-            cp.new_cga = config->cga_composite_new_cga;
-            cp.cgamode = 0x1A;  // mode 06: hires + graphics + enable, burst on
-            auto ctx = cga_composite::make_context(cp);
-            std::uint8_t bg = 0;
-            std::uint8_t fg = static_cast<std::uint8_t>(config->cga_palette & 0xF);
-            auto w = preview->width(), h = preview->height();
-            std::vector<std::uint8_t> rgbi_row(w);
-            for (std::size_t y = 0; y < h; ++y) {
-                for (std::size_t x = 0; x < w; ++x) {
-                    rgbi_row[x] = (dither_result.indices[y * w + x] & 0x1) ? fg : bg;
+        if (amiga::is_composite(config->mode)) {
+            // A pin can swap the two bits after the final decode.
+            if (!pf2_pins.empty()) {
+                const auto ctx = cga_composite::make_context({config->cga_composite_new_cga, 0x1A});
+                const auto fg = static_cast<std::uint8_t>(config->cga_palette);
+                std::vector<std::uint8_t> row(preview->width());
+                for (std::size_t y = 0; y < preview->height(); ++y) {
+                    for (std::size_t x = 0; x < row.size(); ++x)
+                        row[x] = dither_result.indices[y * row.size() + x] ? fg : 0;
+                    cga_composite::decode_line(row, preview->row(y), ctx);
                 }
-                std::span<Color3f> row_dec(preview->pixels().data() + y * w, w);
-                cga_composite::decode_line(
-                    std::span<const std::uint8_t>(rgbi_row), row_dec, ctx);
+            }
+            dither_result.total_error = cga_composite::decoded_error(*image, *preview);
+        } else {
+            preview = pipeline::render_plain_preview(*planes, used_palette, config->mode, chipset);
+            if (!preview) {
+                std::println(stderr, "Render error: {}", preview.error().message);
+                return 1;
             }
         }
     }  // end if (!plain_best_done)
@@ -11377,8 +11226,9 @@ int run_main(int argc, char* argv[]) {
             if (want_c16 && (amiga::is_cga(config->mode) || amiga::is_tandy(config->mode))) {
                 auto raw = cheader_dos_c::pack_cga_banked(
                     dither_result.indices, target_w, target_h, config->mode);
-                std::uint8_t ctrl2 = static_cast<std::uint8_t>((config->cga_palette & 0x3) << 4) |
-                                     static_cast<std::uint8_t>(config->cga_bg & 0xF);
+                const auto ctrl2 = static_cast<std::uint8_t>(amiga::is_composite(config->mode)
+                    ? config->cga_palette & 15
+                    : ((config->cga_palette & 3) << 4) | (config->cga_bg & 15));
                 cheader_dos_c::Options opts{
                     .symbol_name = symbol,
                     .cga_mode_ctrl2 = ctrl2,
