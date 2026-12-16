@@ -7826,3 +7826,20 @@ directory for 11fbb88f-composite.
   relative to its two actual bracketing levels while separately
   correcting luma. Replay the byte stream with that uneven grid
   and test blue shadows, neutral lettering and ramps.
+
+### v1.123.0 release checks
+
+The same fixture can select different diffusion patterns across compilers.
+The [four-build comparison](https://github.com/tinic/png2amiga/actions/runs/49679328731)
+used GCC 15 on Linux and macOS, and MSVC with and without AVX2 on Windows.
+For example, the eight-color Stucki fit had horizontal error 12.04 and
+S2 42.77 on Apple Clang. The GCC runs scored 47.43 with horizontal error
+13.28 and dark error below 6. The test allows the higher line error only
+when the checker, shadow and whole-frame scores support that trade.
+
+The 96×64 OCS Best crop scored 78.82 on Linux and 79.06 on Windows, the
+same results as [v1.122.1](https://github.com/tinic/png2amiga/actions/runs/49437605711).
+The portable floor is 78.8 and Best must also match or beat the plain
+encode from the same binary. The scalar Windows monochrome crop has
+separate bounds for its 63 edge pairs. Palette size, raw decoding,
+preview comparison and tile reference checks remain exact.

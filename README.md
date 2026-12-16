@@ -1046,7 +1046,7 @@ hashing.
 -->
 
 ```
-png2amiga 1.122.1.1374
+png2amiga 1.123.0.1412
 
 Usage: png2amiga [options] input.[png|jpg|webp] [-o output.[png|iff|h|raw|pal|pi1|pi2|pi3|nibnib]]
 
@@ -1186,7 +1186,7 @@ Platform-specific:
                                   source aspect on fixed-buffer hardware
   --tile-budget <N>               Max unique tiles for charset / tile modes
   --tile-reserve <N>              Reserve N tile slots from the budget
-  --cga-palette <p>               p0-low | p0-high | p1-low | p1-high
+  --cga-palette <p>               auto | p0-low | p0-high | p1-low | p1-high
   --cga-bg <0..15>                CGA background color
   --cell-refine                  Refine supported cell modes across boundaries (slower)
   --cga-text-metric <m>           blur (default) | mse

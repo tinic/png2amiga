@@ -60,7 +60,11 @@ inline int check_to8_palette(const char* input, const char* method, bool cells, 
             if (expected.r != pixel.r || expected.g != pixel.g || expected.b != pixel.b) return 1;
         }
     }
-    auto replay = thomson::encode(*source, mode, settings, {}, &entries, cells);
+    // Replay the final screen, including the post-fit stroke pass that
+    // palette trials omit. Still require exact VRAM and pixel agreement.
+    thomson::FormeCouleurParams fc;
+    fc.final_scan = !cells && palette_pairs::regular_diffusion(settings);
+    auto replay = thomson::encode(*source, mode, settings, fc, &entries, cells);
     if (!replay) return 1;
     std::vector<std::uint8_t> raw = replay->page_a;
     raw.insert(raw.end(), replay->page_b.begin(), replay->page_b.end());
