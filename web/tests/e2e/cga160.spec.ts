@@ -3,6 +3,20 @@ import { fileURLToPath } from 'node:url'
 
 import { test, expect } from '@playwright/test'
 
+// Compare the complete export in one assertion. Reporting a Playwright
+// step for each byte can exhaust the timeout on 32 KB screens.
+function expectedScreen(rowRepeat: 1 | 2) {
+  const screen = Buffer.alloc(16000 * rowRepeat)
+  for (let y = 0; y < 100 * rowRepeat; y++) {
+    for (let cell = 0; cell < 80; cell++) {
+      const offset = (y * 80 + cell) * 2
+      screen[offset] = 0xDE
+      screen[offset + 1] = (Math.floor(y / rowRepeat) * 80 + cell) % 256
+    }
+  }
+  return screen
+}
+
 // Exercise the production WASM path and the actual bytes offered for DOS.
 test('CGA 160x100 uses direct pixels and exports half-block DOS data', async ({ page }) => {
   await page.goto('/')
@@ -29,11 +43,7 @@ test('CGA 160x100 uses direct pixels and exports half-block DOS data', async ({ 
   await page.getByRole('button', { name: 'raw', exact: true }).click()
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- Playwright owns the download path.
   const raw = await readFile(await (await rawDownload).path())
-  expect(raw).toHaveLength(16000)
-  for (let i = 0; i < raw.length; i += 2) {
-    expect(raw[i]).toBe(0xDE)
-    expect(raw[i + 1]).toBe((i / 2) % 256)
-  }
+  expect(raw).toEqual(expectedScreen(1))
 
   const pngDownload = page.waitForEvent('download')
   await page.getByRole('button', { name: 'png', exact: true }).click()
@@ -95,14 +105,8 @@ test('CGA 160x200 preserves pixels using the 80x200 layout and gates DOS viewers
   await page.getByRole('button', { name: 'raw', exact: true }).click()
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- Playwright owns the download path.
   const raw = await readFile(await (await rawDownload).path())
-  expect(raw).toHaveLength(32000)
-  for (let y = 0; y < 200; y++) {
-    for (let cell = 0; cell < 80; cell++) {
-      const offset = (y * 80 + cell) * 2
-      expect(raw[offset]).toBe(0xDE)
-      expect(raw[offset + 1]).toBe((Math.floor(y / 2) * 80 + cell) % 256)
-    }
-  }
+  expect(raw).toEqual(expectedScreen(2))
+
   const pngDownload = page.waitForEvent('download')
   await page.getByRole('button', { name: 'png', exact: true }).click()
   // eslint-disable-next-line security/detect-non-literal-fs-filename -- Playwright owns the download path.
