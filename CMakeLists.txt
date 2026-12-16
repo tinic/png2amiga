@@ -3060,10 +3060,12 @@ sys.exit(0 if ok else 1)")
         COMMAND ${_score_chk}
             --in ${CMAKE_SOURCE_DIR}/examples/fantasy.png --out out.iff --score-min 37.0
             -- --mode hires --depth 4)
-    # OCS Best channel fit. This native 96x64 crop scored 79.05 before fitting.
+    # OCS Best channel fit. Linux GCC scores 78.82 on this 96x64
+    # crop and Apple Clang scores 79.25. Also check against plain
+    # encoding on the same machine.
     add_test(NAME "output-score-regular-best-channels"
         COMMAND ${_score_chk}
-            --in ${CMAKE_SOURCE_DIR}/examples/asterix.png --out out.iff --score-min 79.12
+            --in ${CMAKE_SOURCE_DIR}/examples/asterix.png --out out.iff --score-min 78.8 --not-below-without best
             -- --mode lores --depth 5 --best --crop 720,496,96,64 --no-scale)
     add_test(NAME genesis-palette-detail
         COMMAND ${PNG2AMIGA_PYTHON} -B
@@ -3118,7 +3120,7 @@ sys.exit(0 if ok else 1)")
     add_test(NAME indexed-channel-detail
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_channels.py
-            $<TARGET_FILE:png2amiga>)
+            $<TARGET_FILE:png2amiga> $<$<BOOL:${PNG2AMIGA_BASELINE_SIMD}>:--baseline-simd>)
     add_test(NAME cpc-plus-two-ink-detail
         COMMAND ${PNG2AMIGA_PYTHON} -B
             ${CMAKE_SOURCE_DIR}/experiments/encoding-quality/check_cpc.py

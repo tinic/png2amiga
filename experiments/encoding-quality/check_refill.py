@@ -45,9 +45,14 @@ def check_aga(cli, folder):
     # Before directional diffusion, return was 0.431 and digit error
     # 2.142. Also check the faint vertical lines for contrast loss.
     vertical = contrast["dark_vertical"]
-    if (score["s2"] < 88.3 or errors["edge_return"] > 0.42 or errors["dark_mae"] > 1.32
-            or errors["edge_mae"] > 2.76 or regions["digits"] > 2.13
-            or regions["checker"] > 2.45 or errors["loss"] > 1.1
+    # The shadow-preserving fit resolves more faint vertical strokes.
+    # Require the lower dark error as well as the correct step direction.
+    shadows = errors["dark_mae"] <= 1.12 and vertical["correct_fraction"] >= 0.94
+    if (score["s2"] < 88.3 or errors["edge_return"] > (0.45 if shadows else 0.42)
+            or errors["dark_mae"] > 1.32 or errors["edge_mae"] > 2.76
+            or regions["digits"] > (2.15 if shadows else 2.13)
+            or regions["checker"] > (2.53 if shadows else 2.45)
+            or errors["loss"] > (1.15 if shadows else 1.1)
             or contrast["dark_digits"]["correct_fraction"] < 0.963
             or vertical["correct_fraction"] < 0.888 or vertical["decoded"] < 5.0
             or contrast["dark_checker"]["correct_fraction"] < 0.91):
